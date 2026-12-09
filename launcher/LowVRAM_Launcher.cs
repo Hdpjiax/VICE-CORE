@@ -493,7 +493,7 @@ namespace LowVramLauncher
                 SelectStartsWith(cbTexDetail, "full");
                 SelectStartsWith(cbFpsCap, "60");
                 SelectStartsWith(cbStreamBudget, "3072");
-                SelectStartsWith(cbCardBudget, "10240");
+                SelectStartsWith(cbCardBudget, "7168");
             }
             else if (m == "high")
             {
@@ -797,8 +797,8 @@ namespace LowVramLauncher
             runPsi.EnvironmentVariables["LARP_RT"] = chkRtHost.Checked ? "1" : "0";
             runPsi.EnvironmentVariables["LARP_VRS"] = "off";
             runPsi.EnvironmentVariables["LARP_LOW_VRAM"] = mode;
-            runPsi.EnvironmentVariables["LARP_TEXHEAP_MB"] = mode == "6g" ? "32" : "64";
-            if (cardBudget == "10240" || string.IsNullOrEmpty(cardBudget))
+            runPsi.EnvironmentVariables["LARP_TEXHEAP_MB"] = mode == "6g" ? "32" : (mode == "8g" ? "48" : "64");
+            if (mode == "high" && (cardBudget == "10240" || string.IsNullOrEmpty(cardBudget)))
                 runPsi.EnvironmentVariables["LARP_PACK_COPIES"] = "0";
             runPsi.EnvironmentVariables["LARP_PRELOAD_THREADS"] = "6";
             runPsi.EnvironmentVariables["LARP_PROMPTS"] = prompts;
