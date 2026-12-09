@@ -2092,7 +2092,7 @@ impl Shadow {
     fn fed_copy(start: u64, len: u64) -> Option<Shadow> {
         let size = len.next_multiple_of(1 << 16);
         let h = host()?;
-        let zero_copy_allowed = std::env::var_os("LARP_FED_ZERO_COPY").is_none_or(|v| v != "0");
+        let zero_copy_allowed = std::env::var("LARP_FED_ZERO_COPY").as_deref() == Ok("1");
         let (buffer, heap, data, mapped) = if zero_copy_allowed
             && let Some((buffer, heap, ptr)) =
                 h.uav_mapped_buffer_in_heap(crate::hostmem::Pool::FedHeap, size, LEAD)

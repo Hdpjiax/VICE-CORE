@@ -310,8 +310,8 @@ namespace LowVramLauncher
                 SelectStartsWith(cbRtHost, "1");
                 SelectStartsWith(cbVrs, "off");
                 SelectStartsWith(cbFg, "off");
-                SelectStartsWith(cbQuality, "low");
-                SelectStartsWith(cbShadows, "low");
+                SelectStartsWith(cbQuality, "medium");
+                SelectStartsWith(cbShadows, "medium");
                 SelectStartsWith(cbFpsCap, "60");
                 SelectStartsWith(cbStreamBudget, "4000");
             }
@@ -389,7 +389,7 @@ namespace LowVramLauncher
                 settings["rt_directional_shadows"] = rtHost == "1" ? shd : "low";
                 settings["rt_local_shadows"] = rtHost == "1" ? shd : "low";
                 settings["rt_lod_light_shadows"] = "off";
-                settings["rt_dynamic_shadows"] = "off";
+                settings["rt_dynamic_shadows"] = "on";
                 string[] experimentalKeys = new[] {
                     "ssro_sample_count", "water_reflection_ssr", "water_reflection_res_x", "water_reflection_res_y",
                     "water_simulation_quality", "water_tessellation_quality", "water_lighting_quality",
