@@ -313,7 +313,7 @@ namespace LowVramLauncher
                 SelectStartsWith(cbQuality, "low");
                 SelectStartsWith(cbShadows, "low");
                 SelectStartsWith(cbFpsCap, "60");
-                SelectStartsWith(cbStreamBudget, "3600");
+                SelectStartsWith(cbStreamBudget, "4000");
             }
             else if (m == "high")
             {
@@ -404,11 +404,11 @@ namespace LowVramLauncher
                 settings["rt_dynamic_shadows"] = "off";
                 settings["ssro_sample_count"] = "1";
                 settings["tree_tessellation_enabled"] = "off";
-                settings["small_cull_threshold"] = "6";
-                settings["grass_lod"] = "0.25";
-                settings["object_detail_distance"] = "0.25";
-                settings["directional_screen_space_shadow_quality"] = "0";
-                settings["world_height_shadow_quality"] = "0";
+                settings["small_cull_threshold"] = "2";
+                settings["grass_lod"] = "0.5";
+                settings["object_detail_distance"] = "0.75";
+                settings["directional_screen_space_shadow_quality"] = "1";
+                settings["world_height_shadow_quality"] = "1";
                 settings["imposter_quality"] = "low";
                 settings["deepsurface_quality"] = "low";
                 settings["alpha_transmission"] = "low";

@@ -2655,24 +2655,13 @@ fn host_inputs(
     geometries: &[D3D12_RAYTRACING_GEOMETRY_DESC],
     instances: u64,
 ) -> D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS {
-    // LowVRAM Phase 5 BVH tuning: prefer fast TLAS rebuilds per frame, and fast BLAS trace on static geometry.
-    const ALLOW_UPDATE: u32 = 0x1;
-    const PREFER_FAST_TRACE: u32 = 0x4;
-    const PREFER_FAST_BUILD: u32 = 0x8;
-    let tuned_flags = if top {
-        (flags & !PREFER_FAST_TRACE) | PREFER_FAST_BUILD
-    } else if (flags & (ALLOW_UPDATE | PREFER_FAST_BUILD)) == 0 {
-        flags | PREFER_FAST_TRACE
-    } else {
-        flags
-    };
     D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS {
         Type: if top {
             D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL
         } else {
             D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL
         },
-        Flags: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS(tuned_flags as i32),
+        Flags: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS(flags as i32),
         NumDescs: if top { count } else { geometries.len() as u32 },
         DescsLayout: D3D12_ELEMENTS_LAYOUT_ARRAY,
         Anonymous: if top {
