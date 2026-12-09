@@ -183,7 +183,7 @@ namespace LowVramLauncher
 
             cbResolution = AddRowCombo(p, "Resolución Salida:", ref y, new[] { "1664x936 (~1520/936p Opt)", "1920x1080 (Full HD)", "1280x720 (HD 6GB)", "2560x1440 (2K)" });
             cbUpscaler = AddRowCombo(p, "Escalador:", ref y, new[] { "fsr (AMD FSR 3.1)", "dlss (NVIDIA DLSS)", "ditto (DittoSR)", "off (Nativo / Juego)" });
-            cbScale = AddRowCombo(p, "Escala Interna:", ref y, new[] { "0.6667 (FSR Calidad)", "0.79 (Alta Nitidez)", "0.58 (FSR Balanceado)", "0.50 (FSR Rendimiento)", "1.00 (100% Nativo)" });
+            cbScale = AddRowCombo(p, "Escala Interna:", ref y, new[] { "0.58 (FSR Balanceado +FPS)", "0.6667 (FSR Calidad)", "0.79 (Alta Nitidez)", "0.50 (FSR Rendimiento)", "1.00 (100% Nativo)" });
             cbRtHost = AddRowCombo(p, "Ray Tracing (Host):", ref y, new[] { "1 — Activado (Iluminación Normal)", "0 — Desactivado (Experimental, puede sobreexponer)" });
             cbVrs = AddRowCombo(p, "VRS Hardware (3D):", ref y, new[] { "off — Desactivado (Cabello/Foliaje nítido)", "1x2 — Equilibrado (+FPS)", "2x2 — Máximo FPS (puede pixelar cabello)" });
             cbFg = AddRowCombo(p, "Frame Generation:", ref y, new[] { "off (Sin FG)", "2x (FSR 3.1 / DLSS)", "3x (MVFG)", "4x (MVFG)" });
@@ -306,7 +306,7 @@ namespace LowVramLauncher
             else if (m == "8g")
             {
                 SelectStartsWith(cbResolution, "1664x936");
-                SelectStartsWith(cbScale, "0.6667");
+                SelectStartsWith(cbScale, "0.58");
                 SelectStartsWith(cbRtHost, "1");
                 SelectStartsWith(cbVrs, "off");
                 SelectStartsWith(cbFg, "off");
@@ -404,9 +404,16 @@ namespace LowVramLauncher
                 settings["rt_dynamic_shadows"] = "off";
                 settings["ssro_sample_count"] = "1";
                 settings["tree_tessellation_enabled"] = "off";
-                settings["small_cull_threshold"] = "4";
+                settings["small_cull_threshold"] = "6";
                 settings["grass_lod"] = "0.25";
-                settings["object_detail_distance"] = "0.5";
+                settings["object_detail_distance"] = "0.25";
+                settings["directional_screen_space_shadow_quality"] = "0";
+                settings["world_height_shadow_quality"] = "0";
+                settings["imposter_quality"] = "low";
+                settings["deepsurface_quality"] = "low";
+                settings["alpha_transmission"] = "low";
+                settings["pom_quality"] = "low";
+                settings["hair_simulation_quality"] = "low";
                 settings["texture_detail"] = mode == "6g" ? "2 levels down" : "1 level down";
                 settings["taa"] = "2";
                 settings["motion_blur"] = "off";
