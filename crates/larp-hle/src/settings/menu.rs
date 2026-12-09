@@ -137,10 +137,10 @@ fn control_rows() -> Vec<ControlRow> {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Rebind {
-    control_idx: usize,
+pub(super) struct Rebind {
+    pub(super) control_idx: usize,
     /// Wait for the Enter/A press that started rebinding to be released first.
-    wait_release: bool,
+    pub(super) wait_release: bool,
 }
 
 #[derive(Default)]
@@ -154,7 +154,7 @@ pub(super) struct Menu {
     /// (0 the default on settings pages).
     edit: Option<usize>,
     /// While waiting for the user to press a key to rebind.
-    rebind: Option<Rebind>,
+    pub(super) rebind: Option<Rebind>,
     /// Ignore navigation keys until the bound key is released after a rebind finishes.
     rebind_swallow: Option<Swallow>,
     /// After the import's file dialog closed: `(started, until)` — the menu and

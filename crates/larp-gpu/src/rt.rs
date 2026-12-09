@@ -194,15 +194,32 @@ unsafe impl Sync for Ready {}
 
 static READY: OnceLock<Option<Ready>> = OnceLock::new();
 
+/// Whether host ray tracing is enabled (`LARP_RT=0|off|false` disables it for Raster Boost FPS).
+pub(crate) fn is_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        let off = std::env::var("LARP_RT")
+            .ok()
+            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false"));
+        !off
+    })
+}
+
 /// [`Ready`], made at the first ask (from a builder hook, the prebuild's or the structure
 /// memory's detour: no lock of the layer is held there, and making it runs a list of ours);
-/// `None` without the builder's hooks or below ray-tracing tier 1.1.
+/// `None` without the builder's hooks, below ray-tracing tier 1.1, or when `LARP_RT=off`.
 fn ready() -> Option<&'static Ready> {
     if !crate::bvh::hooked() {
         return None;
     }
     READY
         .get_or_init(|| {
+            if !is_enabled() {
+                tracing::info!(
+                    "host ray tracing: disabled via LARP_RT=off (raster boost mode — skipping BVH & RT ray queries)"
+                );
+                return None;
+            }
             let r = make_ready();
             if r.is_none() {
                 tracing::warn!(

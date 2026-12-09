@@ -59,6 +59,10 @@ pub(super) enum Item {
     Restart,
     /// Keyboard driving (takes effect after a restart).
     KeyboardDriving,
+    /// Rebind a keyboard/mouse action (`mouse::CONTROLS[idx]`).
+    Bind(usize),
+    /// Reset all keyboard/mouse bindings to defaults.
+    ResetBinds,
 }
 
 struct Section {
@@ -71,17 +75,41 @@ struct Tab {
     sections: Vec<Section>,
 }
 
-/// The tested options' places: tab, then its sections and their keys. A
-/// key that is not an option is passed over; `*style` is the menu's style.
+/// The options' places: tab, then its sections and their keys. A
+/// key that is not an option is passed over; `*` is a special item, `+` a start option.
 const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
     (
         "look.tab.display",
         &[
-            ("look.section.output", &["*console", "+display_mode", "resolution", "frame_rate", "sync_interval"]),
+            ("look.section.output", &["*console", "+display_mode", "resolution", "frame_rate", "sync_interval", "+low_vram"]),
             ("look.section.image", &["gamma", "exposure"]),
             ("look.section.language", &["language"]),
             ("look.section.output", &["+stretch"]),
             ("look.section.menu", &["*style", "*see", "*text", "*export", "*import", "*restart"]),
+        ],
+    ),
+    (
+        "Gráficos y RT",
+        &[
+            ("Ray Tracing (RT)", &["+rt_host", "bvh_quality", "rt_directional_shadows", "rt_local_shadows", "rt_lod_light_shadows", "rt_dynamic_shadows"]),
+            ("Iluminación, VRS y Sombras", &["global_illumination_quality", "lighting_quality", "vrs_enabled", "reflection_quality", "ssro_sample_count", "directional_shadow_quality", "local_shadow_quality", "shadow_soft_shadows", "shadow_grass_shadows", "shadow_long_shadows", "shadow_particle_shadows", "async_compute_enabled", "transfer_queues_enabled"]),
+            ("Agua, Volumetría y Geometría", &["tessellation", "tree_quality", "tree_tessellation_enabled", "particle_quality", "volumetrics_quality", "volumetrics_lighting_quality", "volumetrics_raymarch_resolution_unclamped", "water_quality", "water_lighting_quality", "water_reflection_res_x", "water_reflection_res_y", "water_reflection_ssr", "water_simulation_quality", "water_tessellation_quality", "small_cull_threshold"]),
+        ],
+    ),
+    (
+        "look.tab.upscaling",
+        &[
+            ("look.section.upscaler", &["upscaler", "scaling_mode", "upscaler_mode", "upscaler_sharpening"]),
+            ("look.section.detail", &["taa", "texture_detail", "object_detail_distance", "grass_lod", "texture_level_bias", "+graphics_preset"]),
+        ],
+    ),
+    (
+        "look.tab.frames",
+        &[
+            ("look.section.generation", &["frame_generation", "frame_generator", "+fg_backend"]),
+            ("look.section.compat", &["+mfg_unlocker"]),
+            ("look.section.latency", &["reflex", "antilag2"]),
+            ("look.section.blur", &["motion_blur", "motion_blur_limit", "motion_blur_scale"]),
         ],
     ),
     (
@@ -90,6 +118,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             ("look.section.mouse", &["+sensitivity", "+invert_y", "+wheel_invert"]),
             ("look.section.camera", &["first_person", "+vehicle_auto_center"]),
             ("look.section.vehicle", &["*keyboard_driving"]),
+            ("Teclado (Reasignar teclas)", &["*binds", "*reset_binds"]),
             ("look.section.pad", &["+controls", "+prompts", "+ds_triggers", "+ds_trigger_strength", "+ds_lightbar", "+ds_haptics", "+haptics_gain"]),
         ],
     ),
@@ -107,22 +136,6 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
     (
         "look.tab.memory",
         &[("look.section.memory", &["+stream_budget", "+card_budget", "*heap", "nvapi_cvv"])],
-    ),
-    (
-        "look.tab.upscaling",
-        &[
-            ("look.section.upscaler", &["upscaler", "scaling_mode", "upscaler_mode", "upscaler_sharpening"]),
-            ("look.section.detail", &["taa", "texture_detail", "+graphics_preset"]),
-        ],
-    ),
-    (
-        "look.tab.frames",
-        &[
-            ("look.section.generation", &["frame_generation", "frame_generator", "+fg_backend"]),
-            ("look.section.compat", &["+mfg_unlocker"]),
-            ("look.section.latency", &["reflex", "antilag2"]),
-            ("look.section.blur", &["motion_blur", "motion_blur_limit", "motion_blur_scale"]),
-        ],
     ),
 ];
 
@@ -187,16 +200,29 @@ fn tabs(s: &State) -> Vec<Tab> {
                             if k == "*keyboard_driving" {
                                 return Some(Item::KeyboardDriving);
                             }
+                            if k == "*reset_binds" {
+                                return Some(Item::ResetBinds);
+                            }
+                            if k == "*binds" {
+                                return None;
+                            }
                             if let Some(key) = k.strip_prefix('+') {
                                 return super::extra::start(key).map(Item::Start);
                             }
                             if k == "*console" {
                                 return Some(Item::Console);
                             }
-                            let o = find(k).filter(|&o| s.opts[o].def.page == Page::Picture)?;
+                            let o = find(k)?;
                             placed[o] = true;
                             Some(Item::Opt(o))
                         })
+                        .chain(
+                            if keys.contains(&"*binds") {
+                                (0..mouse::CONTROLS.len()).map(Item::Bind).collect::<Vec<_>>()
+                            } else {
+                                Vec::new()
+                            }
+                        )
                         .collect(),
                 })
                 .collect(),
@@ -229,7 +255,7 @@ fn rows(tab: &Tab) -> Vec<Item> {
 }
 
 fn t(key: &str) -> &str {
-    larp_core::i18n::text(key)
+    larp_core::i18n::lookup(key).unwrap_or(key)
 }
 
 /// The new look's share of a press: `act`, the actions pressed or repeating.
@@ -285,7 +311,7 @@ fn set_to(s: &mut State, item: Item, to: usize) {
             }
         }
         Item::KeyboardDriving => menu::set_keyboard_driving(s, to != 0),
-        Item::Restart | Item::Export | Item::Import => {}
+        Item::Restart | Item::Export | Item::Import | Item::Bind(_) | Item::ResetBinds => {}
     }
 }
 
@@ -437,6 +463,42 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                 let to = if act & RESET != 0 { 0 } else { 1 - now };
                 if to != now {
                     menu::set_keyboard_driving(s, to != 0);
+                }
+            }
+            Some(&Item::Bind(control_idx)) => {
+                if act & RESET != 0 {
+                    let meta = mouse::CONTROLS[control_idx];
+                    if let Ok(path) = mouse::clear_control(meta.key) {
+                        s.menu.note = Some(format!(
+                            "Tecla limpiada: {} ({})",
+                            meta.label,
+                            path.file_name().unwrap_or_default().to_string_lossy()
+                        ));
+                    }
+                } else if act & CONFIRM != 0 {
+                    mouse::set_capturing_rebind(true);
+                    s.menu.rebind = Some(menu::Rebind {
+                        control_idx,
+                        wait_release: true,
+                    });
+                    s.menu.note = Some(
+                        "Presiona cualquier tecla o botón lateral (ESC cancelar, SUPR limpiar).".to_owned(),
+                    );
+                }
+            }
+            Some(Item::ResetBinds) => {
+                if act & CONFIRM != 0 {
+                    match mouse::reset_defaults() {
+                        Ok(path) => {
+                            s.menu.note = Some(format!(
+                                "Controles de teclado restaurados ({}).",
+                                path.file_name().unwrap_or_default().to_string_lossy()
+                            ));
+                        }
+                        Err(e) => {
+                            s.menu.note = Some(format!("Error al restaurar controles: {e}"));
+                        }
+                    }
                 }
             }
             Some(&Item::Opt(o)) => match s.opts[o].def.env.filter(|_| s.opts[o].env.is_some()) {
@@ -607,6 +669,31 @@ fn view(s: &State) -> View {
                         pending,
                     }
                 }
+                Item::Bind(idx) => {
+                    let meta = mouse::CONTROLS[idx];
+                    let listening = s.menu.rebind.is_some_and(|rb| rb.control_idx == idx);
+                    let value = if listening {
+                        "< Presiona tecla >".to_owned()
+                    } else {
+                        mouse::format_binding(meta.key)
+                    };
+                    Line::Row {
+                        label: meta.label.to_owned(),
+                        value: value.clone(),
+                        values: vec![value],
+                        control: Control::Choice,
+                        dim: false,
+                        pending: listening,
+                    }
+                }
+                Item::ResetBinds => Line::Row {
+                    label: "Restaurar teclas por defecto".to_owned(),
+                    value: "Aplicar".to_owned(),
+                    values: vec!["Aplicar".to_owned()],
+                    control: Control::Choice,
+                    dim: false,
+                    pending: false,
+                },
                 Item::Text => Line::Row {
                     label: t("look.text.label").to_owned(),
                     value: t(text_size(s).1).to_owned(),
@@ -731,6 +818,25 @@ fn view(s: &State) -> View {
                 (t("menu.choice.on").to_owned(), mouse::keyboard_driving_wanted()),
             ],
             Vec::new(),
+        ),
+        Some(&Item::Bind(idx)) => {
+            let meta = mouse::CONTROLS[idx];
+            (
+                meta.label.to_owned(),
+                format!(
+                    "{} — Actual: {}. Presiona Enter para reasignar (ESC cancela, SUPR limpia, X restaura).",
+                    meta.about,
+                    mouse::format_binding(meta.key)
+                ),
+                Vec::new(),
+                vec!["Se guarda en controls.ini y aplica al instante.".to_owned()],
+            )
+        }
+        Some(Item::ResetBinds) => (
+            "Restaurar controles de teclado".to_owned(),
+            "Restaura todas las teclas de teclado y ratón a sus valores predeterminados en controls.ini.".to_owned(),
+            Vec::new(),
+            vec!["Presiona Enter para restaurar.".to_owned()],
         ),
         Some(Item::Text) => (
             t("look.text.label").to_owned(),
@@ -979,16 +1085,16 @@ pub(super) fn show(s: &State) -> bool {
 
 type Rgb = (u8, u8, u8);
 
-const PLUM_TL: Rgb = (0x5A, 0x2E, 0x63);
-const PLUM_BL: Rgb = (0x45, 0x24, 0x56);
-const PLUM_TR: Rgb = (0x92, 0x4D, 0x8A);
-const PLUM_BR: Rgb = (0x5B, 0x25, 0x65);
-const WHITE: Rgb = (0xFF, 0xFF, 0xFF);
-const IVORY: Rgb = (0xFB, 0xF3, 0xED);
-const LILAC: Rgb = (0xD5, 0xA2, 0xD4);
-const INK: Rgb = (0x24, 0x00, 0x38);
-const PINK: Rgb = (0xFD, 0x74, 0xAF);
-const DIM: Rgb = (0xB8, 0x9C, 0xC0);
+const PLUM_TL: Rgb = (0x0B, 0x10, 0x1B);
+const PLUM_BL: Rgb = (0x07, 0x0B, 0x14);
+const PLUM_TR: Rgb = (0x15, 0x26, 0x42);
+const PLUM_BR: Rgb = (0x0E, 0x18, 0x2B);
+const WHITE: Rgb = (0xF8, 0xFA, 0xFC);
+const IVORY: Rgb = (0xE2, 0xE8, 0xF0);
+const LILAC: Rgb = (0x00, 0xE5, 0xFF);
+const INK: Rgb = (0x06, 0x0B, 0x14);
+const PINK: Rgb = (0xFF, 0xD1, 0x66);
+const DIM: Rgb = (0x8B, 0x9B, 0xB4);
 
 const TITLE_FACE: &str = "Bahnschrift SemiBold Condensed";
 const HEAD_FACE: &str = "Bahnschrift SemiBold Condensed";

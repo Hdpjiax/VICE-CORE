@@ -15202,6 +15202,23 @@ impl Meter {
                 making = crate::pipeline::making(),
                 busy = busy_text(busy),
             );
+            let bottleneck = if busy.is_some_and(|b| b >= 90.0) {
+                "GPU-BOUND"
+            } else if cpu > 10.0 && busy.is_none_or(|b| b < 80.0) {
+                "CPU-PREP"
+            } else if busy.is_none_or(|b| b < 80.0) {
+                "CPU/SYNC"
+            } else {
+                "BALANCED"
+            };
+            let busy_str = busy.map_or_else(|| "n/a".to_owned(), |b| format!("{b:.0}%"));
+            let rt_str = if crate::rt::is_enabled() { "on" } else { "off" };
+            let low_vram_mode = std::env::var("LARP_LOW_VRAM").unwrap_or_else(|_| "default".to_owned());
+            let tele = format!(
+                "fps={fps:.1} frametime_ms={ms:.1} cpu_prep_ms={cpu:.1} draws={draws:.0} gpu_busy={busy_str} rt={rt_str} mode={low_vram_mode} bottleneck={bottleneck}"
+            );
+            larp_core::runinfo::set("telemetry", &tele);
+            tracing::info!("[TELEMETRY] {tele}");
             if let Some(groups) = host_if_initialized().and_then(|h| h.video_memory_groups()) {
                 let line = card_memory_line(groups);
                 // Kept for the summary a crashed run ends with.

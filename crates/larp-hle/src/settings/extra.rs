@@ -184,6 +184,18 @@ pub(super) const STARTS: &[Start] = &[
         first: Some("--card-budget"),
     },
     Start {
+        key: "rt_host",
+        store: Store::Menu,
+        values: &[("1", "menu.choice.on"), ("0", "menu.choice.off")],
+        first: Some("LARP_RT"),
+    },
+    Start {
+        key: "low_vram",
+        store: Store::Menu,
+        values: &[("", "menu.value.default"), ("6g", "6 GB (30 FPS)"), ("8g", "8 GB (60 FPS)"), ("high", "+8 GB (120 FPS)")],
+        first: Some("LARP_LOW_VRAM"),
+    },
+    Start {
         key: "graphics_preset",
         store: Store::Menu,
         values: &[
