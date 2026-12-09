@@ -2222,12 +2222,20 @@ impl Shadow {
     fn uploaded_copy(object: Arc<crate::bufobj::Object>) -> Option<Shadow> {
         let (start, len) = (object.start as u64, object.len as u64);
         let size = len.next_multiple_of(1 << 16);
-        let buffer = crate::copyheaps::buffer(size, |heap, offset| host()?.uav_buffer_from(heap, offset, size))
-            .or_else(|| host()?.uav_buffer(crate::hostmem::Pool::Copies, size))?;
+        let allow_zero_copy = std::env::var("LARP_BUFOBJ_ZERO_COPY").as_deref() != Ok("0");
+        let (buffer, data) = if allow_zero_copy
+            && let Some((buf, ptr)) = host()?.card_mapped_buffer_as(crate::hostmem::Pool::Copies, size, true)
+        {
+            (buf, ptr)
+        } else {
+            let buf = crate::copyheaps::buffer(size, |heap, offset| host()?.uav_buffer_from(heap, offset, size))
+                .or_else(|| host()?.uav_buffer(crate::hostmem::Pool::Copies, size))?;
+            (buf, std::ptr::null_mut())
+        };
         crate::host::name(&buffer, || format!("buffer object {start:#x}+{len:#x}, uploaded"));
         // SAFETY: a live buffer.
         let gpu = unsafe { buffer.GetGPUVirtualAddress() };
-        let mut shadow = Shadow::new(buffer, std::ptr::null_mut(), gpu, start, len);
+        let mut shadow = Shadow::new(buffer, data, gpu, start, len);
         *shadow.watched.get_mut() = NOT_WATCHED;
         shadow.owned = true;
         shadow.uploaded = Some(object);
@@ -3901,7 +3909,44 @@ fn first_sends(
 /// queued in one section of [`OWNED_SENDS`]: a later upload holds later
 /// bytes, whichever threads make them. Upload memory is made with the lock
 /// let go (`crate::staging`): the submitting thread waits for this lock.
+/// Direct zero-copy write into a `GPU_UPLOAD`-mapped buffer object copy, bypassing staging & copy queue.
+fn direct_gpu_upload_copy(shadow: &Shadow, why: Upload) -> bool {
+    let Some(object) = &shadow.uploaded else {
+        return false;
+    };
+    if shadow.data.is_null() {
+        return false;
+    }
+    let len = shadow.len as usize;
+    // SAFETY: `shadow.data` is a live `GPU_UPLOAD` mapping of at least `shadow.len` bytes.
+    let into = unsafe { std::slice::from_raw_parts_mut(shadow.data, len) };
+    let why_sent = match why {
+        Upload::First => crate::bufobj::Sent::First,
+        Upload::Written | Upload::Readback => crate::bufobj::Sent::Close,
+    };
+    #[cfg(feature = "diagnostics")]
+    {
+        let mut beside = vec![0u8; len];
+        if !crate::host::read_title(shadow.start as *const u8, &mut beside) {
+            beside.fill(0);
+        }
+        into.copy_from_slice(&beside);
+        crate::bufobj::sent(object, why_sent, &beside);
+    }
+    #[cfg(not(feature = "diagnostics"))]
+    {
+        if !crate::host::read_title(shadow.start as *const u8, into) {
+            into.fill(0);
+        }
+        crate::bufobj::sent(object, why_sent, into);
+    }
+    true
+}
+
 fn owned_upload(shadow: &Arc<Shadow>, why: Upload) {
+    if direct_gpu_upload_copy(shadow, why) {
+        return;
+    }
     let mut made: Option<crate::staging::Made> = None;
     loop {
         let mut sends = OWNED_SENDS.lock().unwrap_or_else(|e| e.into_inner());
@@ -4594,7 +4639,8 @@ fn lookup(address: u64, len: u64, end: u64) -> Option<Arc<Shadow>> {
             // buffer object: their bytes go up once, ahead of the next
             // submission, queued before another thread can find the copy
             // ([`first_sends`]).
-            let first = copy.uploaded.is_some() || (entry.taken && entry.upload && copy.taken);
+            let direct_gpu = copy.uploaded.is_some() && !copy.data.is_null();
+            let first = (copy.uploaded.is_some() && !direct_gpu) || (entry.taken && entry.upload && copy.taken);
             let sends = if first && !no_memory {
                 match first_sends(copy.len, &mut upload) {
                     Ok(sends) => Some(sends),
@@ -4612,6 +4658,9 @@ fn lookup(address: u64, len: u64, end: u64) -> Option<Arc<Shadow>> {
             } else {
                 None
             };
+            if direct_gpu {
+                direct_gpu_upload_copy(&copy, Upload::First);
+            }
             if let Some(object) = &copy.uploaded {
                 object.first_use();
             }

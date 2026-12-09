@@ -183,7 +183,7 @@ namespace LowVramLauncher
 
             cbResolution = AddRowCombo(p, "Resolución Salida:", ref y, new[] { "1664x936 (~1520/936p Opt)", "1920x1080 (Full HD)", "1280x720 (HD 6GB)", "2560x1440 (2K)" });
             cbUpscaler = AddRowCombo(p, "Escalador:", ref y, new[] { "fsr (AMD FSR 3.1)", "dlss (NVIDIA DLSS)", "ditto (DittoSR)", "off (Nativo / Juego)" });
-            cbScale = AddRowCombo(p, "Escala Interna:", ref y, new[] { "0.58 (FSR Balanceado +FPS)", "0.6667 (FSR Calidad)", "0.79 (Alta Nitidez)", "0.50 (FSR Rendimiento)", "1.00 (100% Nativo)" });
+            cbScale = AddRowCombo(p, "Escala Interna:", ref y, new[] { "0.6667 (FSR Calidad)", "0.79 (Alta Nitidez)", "0.58 (FSR Balanceado +FPS)", "0.50 (FSR Rendimiento)", "1.00 (100% Nativo)" });
             cbRtHost = AddRowCombo(p, "Ray Tracing (Host):", ref y, new[] { "1 — Activado (Iluminación Normal)", "0 — Desactivado (Experimental, puede sobreexponer)" });
             cbVrs = AddRowCombo(p, "VRS Hardware (3D):", ref y, new[] { "off — Desactivado (Cabello/Foliaje nítido)", "1x2 — Equilibrado (+FPS)", "2x2 — Máximo FPS (puede pixelar cabello)" });
             cbFg = AddRowCombo(p, "Frame Generation:", ref y, new[] { "off (Sin FG)", "2x (FSR 3.1 / DLSS)", "3x (MVFG)", "4x (MVFG)" });
@@ -306,7 +306,7 @@ namespace LowVramLauncher
             else if (m == "8g")
             {
                 SelectStartsWith(cbResolution, "1664x936");
-                SelectStartsWith(cbScale, "0.58");
+                SelectStartsWith(cbScale, "0.6667");
                 SelectStartsWith(cbRtHost, "1");
                 SelectStartsWith(cbVrs, "off");
                 SelectStartsWith(cbFg, "off");
@@ -373,7 +373,7 @@ namespace LowVramLauncher
                 settings["desired_fps"] = fps == "0" ? "60" : fps;
                 settings["upscaler"] = upscaler;
                 settings["upscaler_mode"] = "balanced";
-                settings["upscaler_sharpening"] = "0.25";
+                settings["upscaler_sharpening"] = "0.3";
                 settings["frame_generation"] = fg;
                 settings["language"] = lang;
                 settings["vrs_enabled"] = vrs == "off" ? "off" : "on";
@@ -474,7 +474,7 @@ namespace LowVramLauncher
                 UseShellExecute = false
             };
 
-            string cardBudget = mode == "6g" ? "5120" : (mode == "8g" ? "7168" : "");
+            string cardBudget = mode == "6g" ? "5120" : (mode == "8g" ? "8192" : "");
             var args = new List<string> { "run", "\"" + titleExe + "\"", "--execute" };
             if (chkSeriesS.Checked) { args.Add("--console"); args.Add("series-s"); }
             args.Add("--stream-budget"); args.Add(streamMb);
@@ -496,10 +496,11 @@ namespace LowVramLauncher
             psi.EnvironmentVariables["LARP_RT"] = rtHost;
             psi.EnvironmentVariables["LARP_VRS"] = vrs;
             psi.EnvironmentVariables["LARP_LOW_VRAM"] = mode;
-            psi.EnvironmentVariables["LARP_TEXHEAP_MB"] = "16";
+            psi.EnvironmentVariables["LARP_TEXHEAP_MB"] = mode == "6g" ? "16" : "32";
             psi.EnvironmentVariables["LARP_PRELOAD_THREADS"] = "6";
             psi.EnvironmentVariables["LARP_PROMPTS"] = prompts;
             psi.EnvironmentVariables["LARP_KEEP_GAME_TAA"] = "1";
+            psi.EnvironmentVariables["LARP_CARD_TIMES"] = "1";
             psi.EnvironmentVariables["LARP_ANTILAG2"] = "0";
             psi.EnvironmentVariables["LARP_FG_HUDLESS"] = "0";
             psi.EnvironmentVariables["LARP_FSR_FG_PROXY"] = "0";
