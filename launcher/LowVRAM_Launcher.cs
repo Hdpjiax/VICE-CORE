@@ -181,11 +181,11 @@ namespace LowVramLauncher
             p.Controls.Add(sec2);
             y += 28;
 
-            cbResolution = AddRowCombo(p, "Resolución Salida:", ref y, new[] { "1920x1080", "1600x900", "1520x855", "1280x720", "2560x1440" });
+            cbResolution = AddRowCombo(p, "Resolución Salida:", ref y, new[] { "1664x936 (~1520/936p Opt)", "1920x1080 (Full HD)", "1280x720 (HD 6GB)", "2560x1440 (2K)" });
             cbUpscaler = AddRowCombo(p, "Escalador:", ref y, new[] { "fsr (AMD FSR 3.1)", "dlss (NVIDIA DLSS)", "ditto (DittoSR)", "off (Nativo / Juego)" });
-            cbScale = AddRowCombo(p, "Escala Interna:", ref y, new[] { "0.79 (~1520p en 1080p)", "0.80 (~1536p en 1080p)", "0.6667 (FSR Calidad / 720p)", "0.58 (FSR Balanceado)", "0.50 (FSR Rendimiento)", "1.00 (100% Nativo)" });
+            cbScale = AddRowCombo(p, "Escala Interna:", ref y, new[] { "0.6667 (FSR Calidad)", "0.79 (Alta Nitidez)", "0.58 (FSR Balanceado)", "0.50 (FSR Rendimiento)", "1.00 (100% Nativo)" });
             cbRtHost = AddRowCombo(p, "Ray Tracing (Host):", ref y, new[] { "1 — Activado (Iluminación Normal)", "0 — Desactivado (Experimental, puede sobreexponer)" });
-            cbVrs = AddRowCombo(p, "VRS Hardware (3D):", ref y, new[] { "2x2 — Máximo FPS (3D 2x2, HUD 1x1)", "1x2 — Equilibrado (3D 1x2, HUD 1x1)", "off — Desactivado (1x1)" });
+            cbVrs = AddRowCombo(p, "VRS Hardware (3D):", ref y, new[] { "off — Desactivado (Cabello/Foliaje nítido)", "1x2 — Equilibrado (+FPS)", "2x2 — Máximo FPS (puede pixelar cabello)" });
             cbFg = AddRowCombo(p, "Frame Generation:", ref y, new[] { "off (Sin FG)", "2x (FSR 3.1 / DLSS)", "3x (MVFG)", "4x (MVFG)" });
             cbQuality = AddRowCombo(p, "Calidad General (GI/Agua):", ref y, new[] { "low (Mínimo VRAM / Máx FPS)", "medium (Equilibrado)", "high" });
             cbShadows = AddRowCombo(p, "Calidad Sombras / Sol:", ref y, new[] { "low", "medium", "high" });
@@ -296,7 +296,7 @@ namespace LowVramLauncher
                 SelectStartsWith(cbResolution, "1280x720");
                 SelectStartsWith(cbScale, "0.6667");
                 SelectStartsWith(cbRtHost, "1");
-                SelectStartsWith(cbVrs, "on");
+                SelectStartsWith(cbVrs, "off");
                 SelectStartsWith(cbFg, "off");
                 SelectStartsWith(cbQuality, "low");
                 SelectStartsWith(cbShadows, "low");
@@ -305,10 +305,10 @@ namespace LowVramLauncher
             }
             else if (m == "8g")
             {
-                SelectStartsWith(cbResolution, "1520x855");
+                SelectStartsWith(cbResolution, "1664x936");
                 SelectStartsWith(cbScale, "0.6667");
                 SelectStartsWith(cbRtHost, "1");
-                SelectStartsWith(cbVrs, "1x2");
+                SelectStartsWith(cbVrs, "off");
                 SelectStartsWith(cbFg, "off");
                 SelectStartsWith(cbQuality, "low");
                 SelectStartsWith(cbShadows, "low");
@@ -320,7 +320,7 @@ namespace LowVramLauncher
                 SelectStartsWith(cbResolution, "1920x1080");
                 SelectStartsWith(cbScale, "1.00");
                 SelectStartsWith(cbRtHost, "1");
-                SelectStartsWith(cbVrs, "on");
+                SelectStartsWith(cbVrs, "off");
                 SelectStartsWith(cbFg, "off");
                 SelectStartsWith(cbQuality, "medium");
                 SelectStartsWith(cbShadows, "medium");
@@ -373,6 +373,7 @@ namespace LowVramLauncher
                 settings["desired_fps"] = fps == "0" ? "60" : fps;
                 settings["upscaler"] = upscaler;
                 settings["upscaler_mode"] = "balanced";
+                settings["upscaler_sharpening"] = "0.25";
                 settings["frame_generation"] = fg;
                 settings["language"] = lang;
                 settings["vrs_enabled"] = vrs == "off" ? "off" : "on";
@@ -403,9 +404,9 @@ namespace LowVramLauncher
                 settings["rt_dynamic_shadows"] = "off";
                 settings["ssro_sample_count"] = "1";
                 settings["tree_tessellation_enabled"] = "off";
-                settings["small_cull_threshold"] = "2";
-                settings["grass_lod"] = "0.5";
-                settings["object_detail_distance"] = "0.75";
+                settings["small_cull_threshold"] = "4";
+                settings["grass_lod"] = "0.25";
+                settings["object_detail_distance"] = "0.5";
                 settings["texture_detail"] = mode == "6g" ? "2 levels down" : "1 level down";
                 settings["taa"] = "2";
                 settings["motion_blur"] = "off";
@@ -430,7 +431,7 @@ namespace LowVramLauncher
 
                 if (launch)
                 {
-                    StartGame(mode, scale, rtHost, vrs, fg, fps, streamMb, prompts);
+                    StartGame(mode, res, scale, rtHost, vrs, fg, fps, streamMb, prompts);
                 }
             }
             catch (Exception ex)
@@ -439,7 +440,7 @@ namespace LowVramLauncher
             }
         }
 
-        private void StartGame(string mode, string scale, string rtHost, string vrs, string fg, string fps, string streamMb, string prompts)
+        private void StartGame(string mode, string res, string scale, string rtHost, string vrs, string fg, string fps, string streamMb, string prompts)
         {
             string gameDirFile = Path.Combine(baseDir, "game-dir.txt");
             if (!File.Exists(gameDirFile))
@@ -481,6 +482,7 @@ namespace LowVramLauncher
             psi.EnvironmentVariables["LARP_FSR_PATH"] = Path.Combine(binDir, "fsr");
             psi.EnvironmentVariables["LARP_FSR_VERSION"] = "3.1";
             psi.EnvironmentVariables["LARP_FSR_FG_VERSION"] = "3.1";
+            psi.EnvironmentVariables["LARP_RESOLUTION"] = res;
             psi.EnvironmentVariables["LARP_UPSCALER_SCALE"] = scale;
             psi.EnvironmentVariables["LARP_FRAME_RATE"] = fps;
             psi.EnvironmentVariables["LARP_FRAME_GENERATION"] = fg;
@@ -499,9 +501,9 @@ namespace LowVramLauncher
             psi.EnvironmentVariables["LARP_OWNED_SLAB"] = "0";
             psi.EnvironmentVariables["LARP_TRAINER"] = "0";
 
-            // Redirect stdout/stderr to play.log via cmd wrapper so logs/play.log captures everything live
+            // Redirect stdout and stderr into play.log so all telemetry & startup lines are in one file
             string bat = Path.Combine(baseDir, "logs", "_launch_from_ui.cmd");
-            File.WriteAllText(bat, "@echo off\r\n\"" + larpExe + "\" " + psi.Arguments + " > \"" + playLogPath + "\" 2> \"" + playLogPath + ".err\"\r\n");
+            File.WriteAllText(bat, "@echo off\r\n\"" + larpExe + "\" " + psi.Arguments + " > \"" + playLogPath + "\" 2>&1\r\n");
 
             var runPsi = new ProcessStartInfo
             {
@@ -524,19 +526,22 @@ namespace LowVramLauncher
         {
             try
             {
-                if (!File.Exists(playLogPath))
+                var lineList = new List<string>();
+                foreach (var path in new[] { playLogPath, playLogPath + ".err" })
+                {
+                    if (!File.Exists(path)) continue;
+                    using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    using (var sr = new StreamReader(fs))
+                    {
+                        lineList.AddRange(sr.ReadToEnd().Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries));
+                    }
+                }
+                if (lineList.Count == 0)
                 {
                     lblBottleneck.Text = "Sin play.log todavía";
                     return;
                 }
-
-                string[] lines;
-                using (var fs = new FileStream(playLogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-                using (var sr = new StreamReader(fs))
-                {
-                    var all = sr.ReadToEnd();
-                    lines = all.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
-                }
+                string[] lines = lineList.ToArray();
 
                 string lastTele = lines.LastOrDefault(l => l.Contains("[TELEMETRY]"));
                 string lastFrame = lines.LastOrDefault(l => l.Contains("draws/frame"));
