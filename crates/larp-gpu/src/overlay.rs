@@ -716,7 +716,7 @@ fn squeeze_of(width: u32, height: u32) -> (u32, u32) {
     }
 }
 
-pub(crate) use copy::record;
+pub(crate) use copy::{PreparedPanels, prepare, record};
 
 /// A painted picture blended over the back buffer by each pixel's alpha:
 /// one triangle whose pixel shader reads the picture from an upload
@@ -1113,6 +1113,117 @@ mod copy {
         };
         super::blend::draw(host, list, back, format, (width, height), buffer, f.RowPitch, at, (f.Width, f.Height))
             .then(|| buffer.clone())
+    }
+
+    #[derive(Clone)]
+    struct PanelCopy {
+        buffer: ID3D12Resource,
+        footprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT,
+        offset: [u32; 2],
+    }
+
+    /// Panels for one output, with their immutable upload buffers kept alive.
+    #[derive(Clone)]
+    pub(crate) struct PreparedPanels(Vec<PanelCopy>);
+
+    impl PartialEq for PreparedPanels {
+        fn eq(&self, other: &Self) -> bool {
+            self.0.len() == other.0.len()
+                && self.0.iter().zip(&other.0).all(|(a, b)| a.buffer == b.buffer && a.offset == b.offset)
+        }
+    }
+
+    impl PreparedPanels {
+        /// Records the copies into the output in copy-destination state.
+        pub(crate) fn record(&self, list: &ID3D12GraphicsCommandList, back: &ID3D12Resource) {
+            let to = D3D12_TEXTURE_COPY_LOCATION {
+                pResource: unsafe { std::mem::transmute_copy(back) },
+                Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+            };
+            for panel in &self.0 {
+                let from = D3D12_TEXTURE_COPY_LOCATION {
+                    pResource: unsafe { std::mem::transmute_copy(&panel.buffer) },
+                    Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: panel.footprint },
+                };
+                let [x, y] = panel.offset;
+                unsafe { list.CopyTextureRegion(&to, x, y, 0, &from, None) };
+            }
+        }
+    }
+
+    /// Prepares non-blended panels for AMD's swap chain proxy.
+    pub(crate) fn prepare(
+        host: &crate::host::Host,
+        format: DXGI_FORMAT,
+        width: u32,
+        height: u32,
+    ) -> Option<PreparedPanels> {
+        let texel = texel(format)?;
+        let panels: Vec<_> = PLACES
+            .iter()
+            .filter(|&&place| SLOTS[place as usize].shown.load(std::sync::atomic::Ordering::Acquire))
+            .filter_map(|&place| {
+                let mut drawn = DRAWN[place as usize].lock().unwrap_or_else(|e| e.into_inner());
+                let sq = squeeze_of(width, height);
+                let output = (width, height, format.0, sq);
+                if drawn.as_ref().is_some_and(|d| d.output != output) {
+                    *drawn = None;
+                }
+                let d = drawn.get_or_insert_with(|| Drawn { output, buffer: None, number: 0, inset: 0, blend: false });
+                let (fx, fy) = (sq.0 as f32 / 4096.0, sq.1 as f32 / 4096.0);
+                let draw = |panel: &Panel| {
+                    let (picture, inset) = match place {
+                        Place::Middle => {
+                            let s = scale(panel, width, height);
+                            (s > 0).then_some(())?;
+                            (raster(panel, Look::menu(s)), 0)
+                        }
+                        Place::Corner | Place::Top => {
+                            let look = Look::corner(corner_scale(height));
+                            let (w, h) = size(panel, &look);
+                            (look.px(w + 2 * CORNER_INSET) <= width && look.px(h + 2 * CORNER_INSET) <= height).then_some(())?;
+                            (raster(panel, look), look.px(CORNER_INSET))
+                        }
+                    };
+                    Some((squeeze(picture, fx, fy), inset))
+                };
+                if let Some((number, picture, inset)) = picture(place, d.number, (width, height), (fx, fy), draw) {
+                    let pitch = (picture.width as u64 * texel.bytes() as u64)
+                        .next_multiple_of(u64::from(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
+                    let (resource, data) = host.upload_buffer(crate::hostmem::Pool::Upload, pitch * u64::from(picture.height))?;
+                    let footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+                        Offset: 0,
+                        Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
+                            Format: format,
+                            Width: picture.width,
+                            Height: picture.height,
+                            Depth: 1,
+                            RowPitch: pitch as u32,
+                        },
+                    };
+                    unsafe { encode(&picture, texel, data, pitch as usize) };
+                    d.buffer = Some((resource, footprint));
+                    d.number = number;
+                    d.inset = inset;
+                    d.blend = false;
+                }
+                let (buffer, footprint) = d.buffer.as_ref()?;
+                let f = footprint.Footprint;
+                let inset = d.inset;
+                if f.Width + inset > width || f.Height + inset > height {
+                    return None;
+                }
+                let (x, y) = match place {
+                    Place::Middle => ((width - f.Width) / 2, (height - f.Height) / 2),
+                    Place::Corner => super::panels::place((f.Width, f.Height), (width, height), inset),
+                    Place::Top => ((width - f.Width) / 2, inset),
+                };
+                Some(PanelCopy { buffer: buffer.clone(), footprint: *footprint, offset: [x, y] })
+            })
+            .collect();
+        (!panels.is_empty()).then_some(PreparedPanels(panels))
     }
 
 }
