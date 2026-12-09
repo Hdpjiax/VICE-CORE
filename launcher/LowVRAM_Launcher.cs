@@ -184,7 +184,7 @@ namespace LowVramLauncher
             cbResolution = AddRowCombo(p, "Resolución Salida:", ref y, new[] { "1664x936 (~1520/936p Opt)", "1920x1080 (Full HD)", "1280x720 (HD 6GB)", "2560x1440 (2K)" });
             cbUpscaler = AddRowCombo(p, "Escalador:", ref y, new[] { "off (Nativo Sin Escalador)", "fsr (AMD FSR 3.1)", "dlss (NVIDIA DLSS)", "ditto (DittoSR)" });
             cbScale = AddRowCombo(p, "Escala Interna:", ref y, new[] { "1.00 (100% Nativo)", "0.6667 (FSR Calidad)", "0.79 (Alta Nitidez)", "0.58 (FSR Balanceado +FPS)", "0.50 (FSR Rendimiento)" });
-            cbRtHost = AddRowCombo(p, "Ray Tracing (Host):", ref y, new[] { "0 — Desactivado (Empty-TLAS: -512MB VRAM +FPS)", "1 — Activado (RTGI + Sombras RT Completo)" });
+            cbRtHost = AddRowCombo(p, "Ray Tracing (Host):", ref y, new[] { "1 — Activado (RTGI + Sombras RT Estables)", "0 — Desactivado (Experimental)" });
             cbVrs = AddRowCombo(p, "VRS Hardware (3D):", ref y, new[] { "off — Desactivado (Cabello/Foliaje nítido)", "1x2 — Equilibrado (+FPS)", "2x2 — Máximo FPS (puede pixelar cabello)" });
             cbFg = AddRowCombo(p, "Frame Generation:", ref y, new[] { "off (Sin FG)", "2x (FSR 3.1 / DLSS)", "3x (MVFG)", "4x (MVFG)" });
             cbQuality = AddRowCombo(p, "Calidad General (GI/Agua):", ref y, new[] { "low (Mínimo VRAM / Máx FPS)", "medium (Equilibrado)", "high" });
@@ -296,7 +296,7 @@ namespace LowVramLauncher
                 SelectStartsWith(cbResolution, "1280x720");
                 SelectStartsWith(cbUpscaler, "off");
                 SelectStartsWith(cbScale, "1.00");
-                SelectStartsWith(cbRtHost, "0");
+                SelectStartsWith(cbRtHost, "1");
                 SelectStartsWith(cbVrs, "off");
                 SelectStartsWith(cbFg, "off");
                 SelectStartsWith(cbQuality, "medium");
@@ -309,7 +309,7 @@ namespace LowVramLauncher
                 SelectStartsWith(cbResolution, "1664x936");
                 SelectStartsWith(cbUpscaler, "off");
                 SelectStartsWith(cbScale, "1.00");
-                SelectStartsWith(cbRtHost, "0");
+                SelectStartsWith(cbRtHost, "1");
                 SelectStartsWith(cbVrs, "off");
                 SelectStartsWith(cbFg, "off");
                 SelectStartsWith(cbQuality, "medium");
@@ -322,7 +322,7 @@ namespace LowVramLauncher
                 SelectStartsWith(cbResolution, "1920x1080");
                 SelectStartsWith(cbUpscaler, "off");
                 SelectStartsWith(cbScale, "1.00");
-                SelectStartsWith(cbRtHost, "0");
+                SelectStartsWith(cbRtHost, "1");
                 SelectStartsWith(cbVrs, "off");
                 SelectStartsWith(cbFg, "off");
                 SelectStartsWith(cbQuality, "medium");
