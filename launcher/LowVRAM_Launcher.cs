@@ -238,7 +238,7 @@ namespace LowVramLauncher
             cbResolution = AddRowCombo(p, "Resolución Salida:", ref y, new[] { "1664x936 (~1580p Opt)", "1920x1080 (Full HD)", "1280x720 (HD 6GB)", "2560x1440 (2K)", "3440x1440 (Ultrawide)" });
             cbDisplayMode = AddRowCombo(p, "Modo de Ventana:", ref y, new[] { "borderless (Sin bordes)", "windowed (Ventana)" });
             cbFpsCap = AddRowCombo(p, "Límite FPS:", ref y, new[] { "60", "30", "40", "120", "240" });
-            cbStreamBudget = AddRowCombo(p, "Stream Budget (MB):", ref y, new[] { "4000 (8GB Opt)", "2800 (6GB Opt)", "3200", "3600", "4600 (12GB)" });
+            cbStreamBudget = AddRowCombo(p, "Stream Budget (MB):", ref y, new[] { "3072 (8GB Estable)", "2400 (6GB Estable)", "3584 (12GB)", "3900", "4000" });
             cbCardBudget = AddRowCombo(p, "Límite VRAM (MB):", ref y, new[] { "10240 (10 GB · Sin empaquetado)", "7168 (7 GB)", "5120 (5 GB)", "8192 (8 GB)", "auto (Sin tope)" });
             cbLang = AddRowCombo(p, "Idioma Menú F10:", ref y, new[] { "es", "en" });
 
@@ -475,7 +475,7 @@ namespace LowVramLauncher
                 SelectStartsWith(cbWater, "low");
                 SelectStartsWith(cbTexDetail, "1 level down");
                 SelectStartsWith(cbFpsCap, "30");
-                SelectStartsWith(cbStreamBudget, "2800");
+                SelectStartsWith(cbStreamBudget, "2400");
                 SelectStartsWith(cbCardBudget, "5120");
             }
             else if (m == "8g")
@@ -492,7 +492,7 @@ namespace LowVramLauncher
                 SelectStartsWith(cbWater, "low");
                 SelectStartsWith(cbTexDetail, "full");
                 SelectStartsWith(cbFpsCap, "60");
-                SelectStartsWith(cbStreamBudget, "4000");
+                SelectStartsWith(cbStreamBudget, "3072");
                 SelectStartsWith(cbCardBudget, "10240");
             }
             else if (m == "high")
@@ -509,7 +509,7 @@ namespace LowVramLauncher
                 SelectStartsWith(cbWater, "low");
                 SelectStartsWith(cbTexDetail, "full");
                 SelectStartsWith(cbFpsCap, "60");
-                SelectStartsWith(cbStreamBudget, "4600");
+                SelectStartsWith(cbStreamBudget, "3584");
                 SelectStartsWith(cbCardBudget, "10240");
             }
         }
@@ -669,6 +669,13 @@ namespace LowVramLauncher
                 string sharp = FirstToken(cbSharp.SelectedItem.ToString());
                 string fg = FirstToken(cbFg.SelectedItem.ToString());
                 string fgGen = FirstToken(cbFgGen.SelectedItem.ToString());
+                if (fg != "off" && upscaler == "off")
+                {
+                    upscaler = "fsr";
+                    scale = "0.6667";
+                    SelectStartsWith(cbUpscaler, "fsr");
+                    SelectStartsWith(cbScale, "0.6667");
+                }
                 string fps = FirstToken(cbFpsCap.SelectedItem.ToString());
                 string streamMb = FirstToken(cbStreamBudget.SelectedItem.ToString());
                 string cardBudget = FirstToken(cbCardBudget.SelectedItem.ToString());
@@ -719,6 +726,7 @@ namespace LowVramLauncher
                 menuIni["panel_shown"] = chkPanelShown.Checked ? "1" : "0";
                 menuIni["keyboard_driving"] = chkKbDriving.Checked ? "1" : "0";
                 menuIni["stream_budget"] = streamMb;
+                menuIni["lod_scale"] = mode == "6g" ? "0.75" : (mode == "8g" ? "0.85" : "1.0");
                 WriteIni(menuIniPath, menuIni);
 
                 var ctrlIni = File.Exists(controlsIniPath) ? ParseIni(controlsIniPath) : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -798,8 +806,10 @@ namespace LowVramLauncher
             runPsi.EnvironmentVariables["LARP_PANEL_SHOWN"] = chkPanelShown.Checked ? "1" : "0";
             runPsi.EnvironmentVariables["LARP_KEEP_GAME_TAA"] = "1";
             runPsi.EnvironmentVariables["LARP_ANTILAG2"] = "0";
-            runPsi.EnvironmentVariables["LARP_FG_HUDLESS"] = "0";
+            runPsi.EnvironmentVariables["LARP_FG_HUDLESS"] = "1";
+            runPsi.EnvironmentVariables["LARP_FG_PREFER_MVFG"] = "1";
             runPsi.EnvironmentVariables["LARP_FSR_FG_PROXY"] = "0";
+            runPsi.EnvironmentVariables["LARP_HOST_RAM_FLOOR_MB"] = "1024";
             runPsi.EnvironmentVariables["LARP_DS_TRIGGERS"] = "1";
             runPsi.EnvironmentVariables["LARP_HEAP_NONUNIFORM"] = "default,3e7c51f5a390d0f0";
             runPsi.EnvironmentVariables["LARP_OWNED_SLAB"] = "0";

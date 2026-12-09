@@ -245,14 +245,31 @@ fn offered_by(generator: Generator) -> Result<u32, String> {
 }
 
 /// The generator [`ask_generator`] named; unless it named one, DLSS where it
-/// can generate, else FSR where it can.
+/// can generate, else MVFG on Low-VRAM/AMD (`LARP_FG_PREFER_MVFG=1` or
+/// `LARP_LOW_VRAM` set, unless `LARP_FG_PREFER_MVFG=0`), else FSR where it can.
+fn prefer_mvfg_default() -> bool {
+    static PREFER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *PREFER.get_or_init(|| {
+        if let Ok(v) = std::env::var("LARP_FG_PREFER_MVFG") {
+            let t = v.trim();
+            return t != "0"
+                && !t.eq_ignore_ascii_case("off")
+                && !t.eq_ignore_ascii_case("false")
+                && !t.eq_ignore_ascii_case("no");
+        }
+        std::env::var_os("LARP_LOW_VRAM").is_some()
+    })
+}
+
 fn chosen() -> Generator {
     match ASKED_GENERATOR.load(Relaxed) {
         1 => Generator::Dlss,
         2 => Generator::Fsr,
         3 => Generator::Mvfg,
         4 => Generator::Ditto,
+        _ if !can(Generator::Dlss) && prefer_mvfg_default() && can(Generator::Mvfg) => Generator::Mvfg,
         _ if !can(Generator::Dlss) && can(Generator::Fsr) => Generator::Fsr,
+        _ if !can(Generator::Dlss) && can(Generator::Mvfg) => Generator::Mvfg,
         _ => Generator::Dlss,
     }
 }
@@ -932,14 +949,34 @@ pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
     };
     let Some(copies) = input_copies(depth, vectors) else { return };
     const COPY_SOURCE: u32 = 0x800;
-    crate::list::uses(list, d.depth, COPY_SOURCE);
-    crate::list::uses(list, d.vectors, COPY_SOURCE);
+    let depth_layout = crate::resource::host_copy(d.depth).and_then(|h| list.layout_now(&h));
+    let vectors_layout = crate::resource::host_copy(d.vectors).and_then(|h| list.layout_now(&h));
+    if depth_layout.is_none() {
+        crate::list::uses(list, d.depth, COPY_SOURCE);
+    }
+    if vectors_layout.is_none() {
+        crate::list::uses(list, d.vectors, COPY_SOURCE);
+    }
     crate::cardzones::own(list, CARD_INPUTS);
-    // SAFETY: an open host list; the title's two textures in the layouts
-    // it hands them to its upscaler in, which shaders read and so a copy
-    // may (`crate::barriers`); our two, which every list leaves in their
-    // state of rest.
+    // SAFETY: an open host list; the title's two textures are bracketed to
+    // COPY_SOURCE when their current layout is known (otherwise stated as
+    // readable by `uses` above); our two copies rest in INPUT_REST.
     unsafe {
+        let mut to_title = Vec::with_capacity(2);
+        let mut back_title = Vec::with_capacity(2);
+        if let Some(l) = depth_layout {
+            let [enter, leave] = crate::barriers::around(depth, crate::barriers::WHOLE, l, crate::barriers::ACCESS_COPY_SOURCE);
+            to_title.push(enter);
+            back_title.push(leave);
+        }
+        if let Some(l) = vectors_layout {
+            let [enter, leave] = crate::barriers::around(vectors, crate::barriers::WHOLE, l, crate::barriers::ACCESS_COPY_SOURCE);
+            to_title.push(enter);
+            back_title.push(leave);
+        }
+        if !to_title.is_empty() {
+            crate::barriers::record_textures(&list.list, &to_title);
+        }
         list.list.ResourceBarrier(&[
             transition(&copies.depth, INPUT_REST, D3D12_RESOURCE_STATE_COPY_DEST),
             transition(&copies.vectors, INPUT_REST, D3D12_RESOURCE_STATE_COPY_DEST),
@@ -950,6 +987,9 @@ pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
             transition(&copies.depth, D3D12_RESOURCE_STATE_COPY_DEST, INPUT_REST),
             transition(&copies.vectors, D3D12_RESOURCE_STATE_COPY_DEST, INPUT_REST),
         ]);
+        if !back_title.is_empty() {
+            crate::barriers::record_textures(&list.list, &back_title);
+        }
     }
     list.hold(Box::new(copies.clone()));
     COPIED.fetch_add(1, Relaxed);

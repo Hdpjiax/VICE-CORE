@@ -1166,7 +1166,7 @@ pub(crate) fn ram_idle_ms(avail_phys: Option<u64>) -> u64 {
     const MODERATE_MS: u64 = 5_000;
     const HIGH_MS: u64 = 2_000;
     let base = match std::env::var("LARP_LOW_VRAM").ok().as_deref().map(str::trim) {
-        Some("6g" | "6gb" | "6") => 5_000,
+        Some("6g" | "6gb" | "6" | "8g" | "8gb" | "8") => 5_000,
         _ => NORMAL_MS,
     };
     let Some(avail) = avail_phys else {
@@ -17362,6 +17362,7 @@ impl Host {
         if !streamline
             && crate::dlssfg::present(self, &p.swap_chain, shown, &laid, [own.0, own.1], [width, height], format, read_now)
         {
+            self.sweep(true);
             p.meter.frame(p.hwnd);
             return Some(false);
         }
