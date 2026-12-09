@@ -184,8 +184,8 @@ namespace LowVramLauncher
             cbResolution = AddRowCombo(p, "Resolución Salida:", ref y, new[] { "1920x1080", "1600x900", "1520x855", "1280x720", "2560x1440" });
             cbUpscaler = AddRowCombo(p, "Escalador:", ref y, new[] { "fsr (AMD FSR 3.1)", "dlss (NVIDIA DLSS)", "ditto (DittoSR)", "off (Nativo / Juego)" });
             cbScale = AddRowCombo(p, "Escala Interna:", ref y, new[] { "0.79 (~1520p en 1080p)", "0.80 (~1536p en 1080p)", "0.6667 (FSR Calidad / 720p)", "0.58 (FSR Balanceado)", "0.50 (FSR Rendimiento)", "1.00 (100% Nativo)" });
-            cbRtHost = AddRowCombo(p, "Ray Tracing (Host):", ref y, new[] { "0 — Desactivado (Máximo FPS Raster)", "1 — Activado (RTGI + Sombras RT)" });
-            cbVrs = AddRowCombo(p, "Variable Rate Shading:", ref y, new[] { "on (Recomendado +FPS)", "off" });
+            cbRtHost = AddRowCombo(p, "Ray Tracing (Host):", ref y, new[] { "1 — Activado (Iluminación Normal)", "0 — Desactivado (Experimental, puede sobreexponer)" });
+            cbVrs = AddRowCombo(p, "VRS Hardware (3D):", ref y, new[] { "2x2 — Máximo FPS (3D 2x2, HUD 1x1)", "1x2 — Equilibrado (3D 1x2, HUD 1x1)", "off — Desactivado (1x1)" });
             cbFg = AddRowCombo(p, "Frame Generation:", ref y, new[] { "off (Sin FG)", "2x (FSR 3.1 / DLSS)", "3x (MVFG)", "4x (MVFG)" });
             cbQuality = AddRowCombo(p, "Calidad General (GI/Agua):", ref y, new[] { "low (Mínimo VRAM / Máx FPS)", "medium (Equilibrado)", "high" });
             cbShadows = AddRowCombo(p, "Calidad Sombras / Sol:", ref y, new[] { "low", "medium", "high" });
@@ -295,7 +295,7 @@ namespace LowVramLauncher
             {
                 SelectStartsWith(cbResolution, "1280x720");
                 SelectStartsWith(cbScale, "0.6667");
-                SelectStartsWith(cbRtHost, "0");
+                SelectStartsWith(cbRtHost, "1");
                 SelectStartsWith(cbVrs, "on");
                 SelectStartsWith(cbFg, "off");
                 SelectStartsWith(cbQuality, "low");
@@ -307,7 +307,7 @@ namespace LowVramLauncher
             {
                 SelectStartsWith(cbResolution, "1920x1080");
                 SelectStartsWith(cbScale, "0.79");
-                SelectStartsWith(cbRtHost, "0");
+                SelectStartsWith(cbRtHost, "1");
                 SelectStartsWith(cbVrs, "on");
                 SelectStartsWith(cbFg, "off");
                 SelectStartsWith(cbQuality, "low");
@@ -319,7 +319,7 @@ namespace LowVramLauncher
             {
                 SelectStartsWith(cbResolution, "1920x1080");
                 SelectStartsWith(cbScale, "1.00");
-                SelectStartsWith(cbRtHost, "0");
+                SelectStartsWith(cbRtHost, "1");
                 SelectStartsWith(cbVrs, "on");
                 SelectStartsWith(cbFg, "off");
                 SelectStartsWith(cbQuality, "medium");
@@ -375,7 +375,7 @@ namespace LowVramLauncher
                 settings["upscaler_mode"] = "balanced";
                 settings["frame_generation"] = fg;
                 settings["language"] = lang;
-                settings["vrs_enabled"] = vrs;
+                settings["vrs_enabled"] = vrs == "off" ? "off" : "on";
                 settings["async_compute_enabled"] = async;
                 settings["transfer_queues_enabled"] = "on";
                 settings["global_illumination_quality"] = qual;
@@ -429,7 +429,7 @@ namespace LowVramLauncher
 
                 if (launch)
                 {
-                    StartGame(mode, scale, rtHost, fg, fps, streamMb, prompts);
+                    StartGame(mode, scale, rtHost, vrs, fg, fps, streamMb, prompts);
                 }
             }
             catch (Exception ex)
@@ -438,7 +438,7 @@ namespace LowVramLauncher
             }
         }
 
-        private void StartGame(string mode, string scale, string rtHost, string fg, string fps, string streamMb, string prompts)
+        private void StartGame(string mode, string scale, string rtHost, string vrs, string fg, string fps, string streamMb, string prompts)
         {
             string gameDirFile = Path.Combine(baseDir, "game-dir.txt");
             if (!File.Exists(gameDirFile))
@@ -484,6 +484,7 @@ namespace LowVramLauncher
             psi.EnvironmentVariables["LARP_FRAME_RATE"] = fps;
             psi.EnvironmentVariables["LARP_FRAME_GENERATION"] = fg;
             psi.EnvironmentVariables["LARP_RT"] = rtHost;
+            psi.EnvironmentVariables["LARP_VRS"] = vrs;
             psi.EnvironmentVariables["LARP_LOW_VRAM"] = mode;
             psi.EnvironmentVariables["LARP_TEXHEAP_MB"] = "16";
             psi.EnvironmentVariables["LARP_PRELOAD_THREADS"] = "6";

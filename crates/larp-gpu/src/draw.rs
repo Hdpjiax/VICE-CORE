@@ -6540,6 +6540,7 @@ impl State {
                 self.record_before(list, false, || format!("draw {count}x{instances} from {from} instance {first_instance}"));
             let hud = self.hud_viewport();
             let frontend = hud.or_else(|| if count == 3 && instances == 1 { self.native_frontend_viewport() } else { None });
+            apply_host_vrs(list, self.depth != 0 && hud.is_none() && frontend.is_none());
             if let Some(viewport) = hud { self.set_hud_scissors(list, viewport); }
             if let Some(viewport) = frontend {
                 viewports(list, &[viewport]);
@@ -6840,6 +6841,7 @@ impl State {
                 format!("indexed {indices}x{instances} from {first} base {base} instance {first_instance}")
             });
             let hud = self.hud_viewport();
+            apply_host_vrs(list, self.depth != 0 && hud.is_none());
             if let Some(viewport) = hud {
                 self.set_hud_scissors(list, viewport);
                 viewports(list, &[viewport]);
@@ -8080,6 +8082,49 @@ fn map_hud_scissors_into(
         top: (viewport.TopLeftY + r.top as f32 * viewport.Height / 2160.0).floor() as i32,
         bottom: (viewport.TopLeftY + r.bottom as f32 * viewport.Height / 2160.0).ceil() as i32,
     }));
+}
+
+/// Host-side Hardware Variable Rate Shading (`LARP_VRS=off|1x2|2x1|2x2`):
+/// coarsens pixel shading rate on 3D world geometry draws while keeping HUD/UI/2D at 1x1.
+fn apply_host_vrs(list: &HostList, world_3d: bool) {
+    use windows::Win32::Graphics::Direct3D12::{
+        D3D12_SHADING_RATE, D3D12_SHADING_RATE_1X1, D3D12_SHADING_RATE_1X2,
+        D3D12_SHADING_RATE_2X1, D3D12_SHADING_RATE_2X2,
+    };
+    static CONFIGURED_RATE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    let cfg = *CONFIGURED_RATE.get_or_init(|| {
+        let supported = crate::host::host().is_some_and(|h| h.vrs_supported());
+        if !supported {
+            return 0;
+        }
+        let val = std::env::var("LARP_VRS").unwrap_or_default();
+        let code = match val.trim().to_ascii_lowercase().as_str() {
+            "1x2" => 1u8,
+            "2x1" => 4u8,
+            "2x2" | "on" | "1" => 5u8,
+            _ => 0u8,
+        };
+        if code != 0 {
+            tracing::info!(mode = %val, "host VRS: hardware Variable Rate Shading active for 3D geometry");
+        }
+        code
+    });
+    if cfg == 0 {
+        return;
+    }
+    let want_code = if world_3d { cfg } else { 0 };
+    if list.vrs_rate.load(Ordering::Relaxed) == want_code {
+        return;
+    }
+    let rate = match want_code {
+        1 => D3D12_SHADING_RATE_1X2,
+        4 => D3D12_SHADING_RATE_2X1,
+        5 => D3D12_SHADING_RATE_2X2,
+        _ => D3D12_SHADING_RATE_1X1,
+    };
+    list.vrs_rate.store(want_code, Ordering::Relaxed);
+    // SAFETY: `list7` is open for recording and the host GPU advertises Tier 1+ VRS.
+    unsafe { list.list7.RSSetShadingRate(D3D12_SHADING_RATE(rate.0), None) };
 }
 
 #[cfg(test)]

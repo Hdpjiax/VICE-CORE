@@ -3543,6 +3543,8 @@ pub(crate) struct HostList {
     /// signature, pipeline, target, viewport, scissor and topology
     /// ([`HostList::pass_state_left`]).
     pass_state: std::sync::atomic::AtomicBool,
+    /// Current hardware VRS rate set on this list (0 = unset/1x1, 1 = 1x2, 4 = 2x1, 5 = 2x2).
+    pub(crate) vrs_rate: std::sync::atomic::AtomicU8,
     /// How often the last use of a texture the list names changed
     /// ([`HostList::uses_key`]), and how often to one that writes it
     /// ([`HostList::texture_writes`]).
@@ -8039,6 +8041,7 @@ impl Host {
                 dirty: std::sync::atomic::AtomicBool::new(lease.is_some()),
                 twins: Mutex::default(),
                 pass_state: std::sync::atomic::AtomicBool::new(false),
+                vrs_rate: std::sync::atomic::AtomicU8::new(0),
                 uses_changed: std::sync::atomic::AtomicU64::new(0),
                 texture_writes: std::sync::atomic::AtomicU64::new(0),
                 prelude,
@@ -12152,6 +12155,7 @@ impl HostList {
         self.dirty.store(false, Ordering::Relaxed);
         self.twins.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.pass_state.store(false, Ordering::Relaxed);
+        self.vrs_rate.store(0, Ordering::Relaxed);
         self.pipelines.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.card_reads.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.repeat.store(0, Ordering::Relaxed);
@@ -18061,6 +18065,20 @@ impl Host {
         self.card_mapped_buffer_as(pool, size, false)
     }
 
+    /// Whether the host GPU supports Tier 1+ hardware Variable Rate Shading (`RSSetShadingRate`).
+    pub(crate) fn vrs_supported(&self) -> bool {
+        let mut opts = D3D12_FEATURE_DATA_D3D12_OPTIONS6::default();
+        // SAFETY: valid D3D12 device and OPTIONS6 struct.
+        let ok = unsafe {
+            self.device.CheckFeatureSupport(
+                D3D12_FEATURE_D3D12_OPTIONS6,
+                (&raw mut opts).cast(),
+                size_of::<D3D12_FEATURE_DATA_D3D12_OPTIONS6>() as u32,
+            )
+        };
+        ok.is_ok() && opts.VariableShadingRateTier != D3D12_VARIABLE_SHADING_RATE_TIER_NOT_SUPPORTED
+    }
+
     /// [`Host::card_mapped_buffer`], with `uav` one shaders may also write
     /// (unordered access). Uses `D3D12_HEAP_TYPE_GPU_UPLOAD` when advertised,
     /// or opt-in NVAPI CPU-visible VRAM (`nvapi_cvv = on` / `LARP_CVV=1`) on
@@ -19662,6 +19680,7 @@ pub(crate) mod pix_test_support {
             dirty: std::sync::atomic::AtomicBool::new(false),
             twins: Mutex::default(),
             pass_state: std::sync::atomic::AtomicBool::new(false),
+            vrs_rate: std::sync::atomic::AtomicU8::new(0),
             uses_changed: std::sync::atomic::AtomicU64::new(0),
             texture_writes: std::sync::atomic::AtomicU64::new(0),
             prelude: OnceLock::new(),
