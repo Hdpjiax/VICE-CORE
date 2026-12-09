@@ -15223,6 +15223,7 @@ impl Meter {
             );
             larp_core::runinfo::set("telemetry", &tele);
             tracing::info!("[TELEMETRY] {tele}");
+            let _ = std::io::Write::flush(&mut std::io::stdout());
             if let Some(groups) = host_if_initialized().and_then(|h| h.video_memory_groups()) {
                 let line = card_memory_line(groups);
                 // Kept for the summary a crashed run ends with.

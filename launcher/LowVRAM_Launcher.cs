@@ -305,10 +305,10 @@ namespace LowVramLauncher
             }
             else if (m == "8g")
             {
-                SelectStartsWith(cbResolution, "1920x1080");
-                SelectStartsWith(cbScale, "0.79");
+                SelectStartsWith(cbResolution, "1520x855");
+                SelectStartsWith(cbScale, "0.6667");
                 SelectStartsWith(cbRtHost, "1");
-                SelectStartsWith(cbVrs, "on");
+                SelectStartsWith(cbVrs, "1x2");
                 SelectStartsWith(cbFg, "off");
                 SelectStartsWith(cbQuality, "low");
                 SelectStartsWith(cbShadows, "low");
@@ -407,6 +407,7 @@ namespace LowVramLauncher
                 settings["grass_lod"] = "0.5";
                 settings["object_detail_distance"] = "0.75";
                 settings["texture_detail"] = mode == "6g" ? "2 levels down" : "1 level down";
+                settings["taa"] = "2";
                 settings["motion_blur"] = "off";
 
                 WriteIni(settingsIniPath, settings);
