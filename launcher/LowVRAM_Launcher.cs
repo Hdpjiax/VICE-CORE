@@ -239,7 +239,7 @@ namespace LowVramLauncher
             cbDisplayMode = AddRowCombo(p, "Modo de Ventana:", ref y, new[] { "borderless (Sin bordes)", "windowed (Ventana)" });
             cbFpsCap = AddRowCombo(p, "Límite FPS:", ref y, new[] { "60", "30", "40", "120", "240" });
             cbStreamBudget = AddRowCombo(p, "Stream Budget (MB):", ref y, new[] { "3072 (8GB Estable)", "2400 (6GB Estable)", "3584 (12GB)", "3900", "4000" });
-            cbCardBudget = AddRowCombo(p, "Límite VRAM (MB):", ref y, new[] { "10240 (10 GB · Sin empaquetado)", "7168 (7 GB)", "5120 (5 GB)", "8192 (8 GB)", "auto (Sin tope)" });
+            cbCardBudget = AddRowCombo(p, "Límite VRAM (MB):", ref y, new[] { "7168 (7 GB · Recomendado 8GB)", "5120 (5 GB · 6GB)", "8192 (8 GB)", "10240 (10 GB · 12GB+)", "auto (Sin tope)" });
             cbLang = AddRowCombo(p, "Idioma Menú F10:", ref y, new[] { "es", "en" });
 
             y += 6;
@@ -466,6 +466,7 @@ namespace LowVramLauncher
                 SelectStartsWith(cbResolution, "1280x720");
                 SelectStartsWith(cbUpscaler, "fsr");
                 SelectStartsWith(cbScale, "0.6667");
+                SelectStartsWith(cbSharp, "0.0");
                 SelectStartsWith(cbFg, "off");
                 SelectStartsWith(cbGi, "low");
                 SelectStartsWith(cbShadows, "medium");
@@ -483,6 +484,7 @@ namespace LowVramLauncher
                 SelectStartsWith(cbResolution, "1664x936");
                 SelectStartsWith(cbUpscaler, "fsr");
                 SelectStartsWith(cbScale, "0.6667");
+                SelectStartsWith(cbSharp, "0.0");
                 SelectStartsWith(cbFg, "off");
                 SelectStartsWith(cbGi, "low");
                 SelectStartsWith(cbShadows, "medium");
@@ -645,6 +647,7 @@ namespace LowVramLauncher
                 if (m.ContainsKey("controls")) SelectStartsWith(cbControlsMode, m["controls"]);
                 if (m.ContainsKey("panel_shown")) chkPanelShown.Checked = m["panel_shown"] != "0";
                 if (m.ContainsKey("rt_host")) chkRtHost.Checked = m["rt_host"] != "0";
+                if (m.ContainsKey("card_budget")) SelectStartsWith(cbCardBudget, m["card_budget"]);
             }
         }
 
@@ -726,6 +729,7 @@ namespace LowVramLauncher
                 menuIni["panel_shown"] = chkPanelShown.Checked ? "1" : "0";
                 menuIni["keyboard_driving"] = chkKbDriving.Checked ? "1" : "0";
                 menuIni["stream_budget"] = streamMb;
+                menuIni["card_budget"] = string.IsNullOrEmpty(cardBudget) ? "auto" : cardBudget;
                 menuIni["lod_scale"] = mode == "6g" ? "0.75" : (mode == "8g" ? "0.85" : "1.0");
                 WriteIni(menuIniPath, menuIni);
 
