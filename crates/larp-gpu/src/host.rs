@@ -1166,8 +1166,7 @@ pub(crate) fn ram_idle_ms(avail_phys: Option<u64>) -> u64 {
     const MODERATE_MS: u64 = 5_000;
     const HIGH_MS: u64 = 2_000;
     let base = match std::env::var("LARP_LOW_VRAM").ok().as_deref().map(str::trim) {
-        Some("6g" | "6gb" | "6") => 4_000,
-        Some("8g" | "8gb" | "8") => 8_000,
+        Some("6g" | "6gb" | "6") => 5_000,
         _ => NORMAL_MS,
     };
     let Some(avail) = avail_phys else {
@@ -10618,6 +10617,10 @@ impl Host {
     /// their own is signalled behind them there, for the copy queue
     /// ([`Host::copies_behind_tiles`]). The queues' own fences are left to
     /// the submissions.
+    pub(crate) fn tiles_behind_copies(&self) {
+        self.behind_copies(crate::queues::GRAPHICS);
+    }
+
     pub(crate) fn geometry_tiles_sent(&self) {
         let value = self.tiles_sent.load(Ordering::Relaxed) + 1;
         // SAFETY: our queue and a fence of ours.

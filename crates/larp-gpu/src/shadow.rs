@@ -2222,7 +2222,7 @@ impl Shadow {
     fn uploaded_copy(object: Arc<crate::bufobj::Object>) -> Option<Shadow> {
         let (start, len) = (object.start as u64, object.len as u64);
         let size = len.next_multiple_of(1 << 16);
-        let allow_zero_copy = std::env::var("LARP_BUFOBJ_ZERO_COPY").as_deref() != Ok("0");
+        let allow_zero_copy = std::env::var("LARP_BUFOBJ_ZERO_COPY").as_deref() == Ok("1");
         let (buffer, data) = if allow_zero_copy
             && let Some((buf, ptr)) = host()?.card_mapped_buffer_as(crate::hostmem::Pool::Copies, size, true)
         {

@@ -38,7 +38,7 @@ const IDLE_MS: u64 = 5_000;
 fn idle_ms() -> u64 {
     static MS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *MS.get_or_init(|| match std::env::var("LARP_LOW_VRAM").ok().as_deref().map(str::trim) {
-        Some("6g" | "6gb" | "6" | "8g" | "8gb" | "8") => 1_500,
+        Some("6g" | "6gb" | "6") => 2_500,
         _ => IDLE_MS,
     })
 }

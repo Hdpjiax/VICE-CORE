@@ -70,7 +70,7 @@ pub(crate) fn block_bytes() -> u64 {
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
             .map(|v| v.clamp(8, 64))
-            .unwrap_or(16);
+            .unwrap_or(64);
         mb << 20
     })
 }

@@ -383,30 +383,21 @@ namespace LowVramLauncher
                 settings["lighting_quality"] = qual;
                 settings["reflection_quality"] = qual;
                 settings["volumetrics_quality"] = qual;
-                settings["volumetrics_lighting_quality"] = qual;
-                settings["volumetrics_raymarch_resolution_unclamped"] = "off";
                 settings["water_quality"] = qual;
-                settings["water_lighting_quality"] = qual;
-                settings["water_simulation_quality"] = qual;
-                settings["water_tessellation_quality"] = qual;
-                settings["water_reflection_res_x"] = "256";
-                settings["water_reflection_res_y"] = "128";
-                settings["water_reflection_ssr"] = "off";
                 settings["directional_shadow_quality"] = shd;
                 settings["local_shadow_quality"] = shd;
-                settings["shadow_soft_shadows"] = shd;
-                settings["shadow_grass_shadows"] = "low";
-                settings["shadow_long_shadows"] = "off";
-                settings["shadow_particle_shadows"] = "off";
                 settings["rt_directional_shadows"] = rtHost == "1" ? shd : "low";
                 settings["rt_local_shadows"] = rtHost == "1" ? shd : "low";
                 settings["rt_lod_light_shadows"] = "off";
                 settings["rt_dynamic_shadows"] = "off";
-                settings["ssro_sample_count"] = "1";
-                settings["tree_tessellation_enabled"] = "off";
-                settings["small_cull_threshold"] = "2";
-                settings["grass_lod"] = "0.5";
-                settings["object_detail_distance"] = "0.75";
+                string[] experimentalKeys = new[] {
+                    "ssro_sample_count", "water_reflection_ssr", "water_reflection_res_x", "water_reflection_res_y",
+                    "water_simulation_quality", "water_tessellation_quality", "water_lighting_quality",
+                    "volumetrics_lighting_quality", "volumetrics_raymarch_resolution_unclamped",
+                    "shadow_soft_shadows", "shadow_grass_shadows", "shadow_long_shadows", "shadow_particle_shadows",
+                    "tree_tessellation_enabled", "small_cull_threshold", "grass_lod", "object_detail_distance"
+                };
+                foreach (var k in experimentalKeys) settings.Remove(k);
                 settings["texture_detail"] = mode == "6g" ? "1 level down" : "full";
                 settings["taa"] = "2";
                 settings["motion_blur"] = "off";
@@ -489,7 +480,7 @@ namespace LowVramLauncher
             psi.EnvironmentVariables["LARP_RT"] = rtHost;
             psi.EnvironmentVariables["LARP_VRS"] = vrs;
             psi.EnvironmentVariables["LARP_LOW_VRAM"] = mode;
-            psi.EnvironmentVariables["LARP_TEXHEAP_MB"] = mode == "6g" ? "16" : "32";
+            psi.EnvironmentVariables["LARP_TEXHEAP_MB"] = mode == "6g" ? "32" : "64";
             if (mode != "6g") psi.EnvironmentVariables["LARP_PACK_COPIES"] = "0";
             psi.EnvironmentVariables["LARP_PRELOAD_THREADS"] = "6";
             psi.EnvironmentVariables["LARP_PROMPTS"] = prompts;
