@@ -158,8 +158,8 @@ const NONE: u32 = u32::MAX;
 /// the empty top level and the counters' buffer.
 struct Ready {
     device: ID3D12Device5,
-    decode: Pass,
-    positions: Pass,
+    decode: Option<Pass>,
+    positions: Option<Pass>,
     /// The empty top level (built and run before anything could bind it),
     /// and its cached GPU virtual address.
     empty: ID3D12Resource,
@@ -170,7 +170,7 @@ struct Ready {
     counts_gpu: u64,
     #[cfg(feature = "diagnostics")]
     counts_data: usize,
-    copies: Copies,
+    copies: Option<Copies>,
 }
 
 /// The positions' pool and passes.
@@ -214,12 +214,6 @@ fn ready() -> Option<&'static Ready> {
     }
     READY
         .get_or_init(|| {
-            if !is_enabled() {
-                tracing::info!(
-                    "host ray tracing: disabled via LARP_RT=off (raster boost mode — skipping BVH & RT ray queries)"
-                );
-                return None;
-            }
             let r = make_ready();
             if r.is_none() {
                 tracing::warn!(
@@ -248,17 +242,25 @@ fn make_ready() -> Option<Ready> {
         return None;
     }
     let device = host.device.cast::<ID3D12Device5>().ok()?;
-    let decode = pass(&host.device, "packed indices", DECODE, &DECODE_ROOT)?;
-    let positions = pass(&host.device, "quantised positions", POSITIONS, &DECODE_ROOT)?;
-    let size = pool_bytes();
-    let Some(copies) = make_copies(&host.device, size) else {
-        tracing::warn!(
-            mb = size >> 20,
-            "host ray tracing: the positions' pool or passes could not be made (its size: LARP_RT_POSITIONS_MB)"
+    let (decode, positions, copies) = if is_enabled() {
+        let decode = pass(&host.device, "packed indices", DECODE, &DECODE_ROOT)?;
+        let positions = pass(&host.device, "quantised positions", POSITIONS, &DECODE_ROOT)?;
+        let size = pool_bytes();
+        let Some(copies) = make_copies(&host.device, size) else {
+            tracing::warn!(
+                mb = size >> 20,
+                "host ray tracing: the positions' pool or passes could not be made (its size: LARP_RT_POSITIONS_MB)"
+            );
+            return None;
+        };
+        tracing::info!(mb = size >> 20, "host ray tracing: on, the triangles' positions are copied into a pool");
+        (Some(decode), Some(positions), Some(copies))
+    } else {
+        tracing::info!(
+            "host ray tracing: empty-TLAS mode via LARP_RT=0 (0 BVH builds, 0 MB pool; shaders run safely against empty TLAS)"
         );
-        return None;
+        (None, None, None)
     };
-    tracing::info!(mb = size >> 20, "host ray tracing: on, the triangles' positions are copied into a pool");
     let dwords = COUNTS_DWORDS;
     let (counts, data) = host.shared_buffer(crate::hostmem::Pool::RayTracing, u64::from(dwords) * 4)?;
     crate::host::name(&counts, || "host ray tracing counts".into());
@@ -1239,7 +1241,7 @@ pub(crate) fn structure(list: &HostList, title: Option<u64>, hash: &str, view: u
         });
         return None;
     };
-    let pool = ready.copies.gpu;
+    let pool = ready.copies.as_ref().map_or(ready.counts_gpu, |c| c.gpu);
     if let Some(title) = title
         && let Some(s) = map_read().as_ref().and_then(|m| m.get(&title)).filter(|s| s.top)
     {
@@ -1507,7 +1509,7 @@ fn structure_buffer(size: u64, what: &'static str, reserved: bool) -> Option<(ID
 /// title memory, in which every build is then refused as in no block of ours (counted, said
 /// once), and whose free is the title's.
 pub(crate) fn block(size: u64, title: impl FnOnce(u64) -> u64) -> u64 {
-    if ready().is_none() {
+    if ready().is_none_or(|r| r.copies.is_none()) {
         return title(size);
     }
     let Some((resource, sparse)) = structure_buffer(size, "ray tracing structure memory", true) else {
@@ -1960,7 +1962,7 @@ fn heap_counts() -> [u64; 7] {
 
 /// The pool's address ([`SLOT_POOL`]); `None` before [`Ready`] is made.
 pub(crate) fn pool() -> Option<u64> {
-    Some(made()?.copies.gpu)
+    Some(made()?.copies.as_ref()?.gpu)
 }
 
 /// The host address of the sites' counters (`larp_shader::emit::sites::SLOT_RT_COUNTS`).
@@ -2080,6 +2082,9 @@ struct Job {
 /// the scratch the title gave it ([`title_scratch`]).
 pub(crate) fn built(list: usize, count: u32, descs: *const u8) {
     let Some(ready) = ready() else { return };
+    if ready.copies.is_none() {
+        return;
+    }
     C[C_CALL_BUILDS].fetch_add(1, Ordering::Relaxed);
     let count = u64::from(count.min(4096));
     // Every description's scratch address (+0x28): each build's range ends where the next of
@@ -2197,6 +2202,9 @@ fn post_asks(d: u64) -> Vec<u64> {
 /// bits of the dehydrated leaves against the geometries' flags ([`leaf_flags`]).
 pub(crate) fn rehydrated(list: usize, count: u32, descs: *const u8, cpu: *const u64) {
     let Some(ready) = ready() else { return };
+    if ready.copies.is_none() {
+        return;
+    }
     C[C_CALL_REHYDRATES].fetch_add(1, Ordering::Relaxed);
     #[cfg(not(feature = "diagnostics"))]
     let _ = cpu;
@@ -2233,6 +2241,9 @@ pub(crate) fn rehydrated(list: usize, count: u32, descs: *const u8, cpu: *const 
 /// its size fits the range the title gave it ([`placed`]).
 pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
     let Some(ready) = ready() else { return };
+    if ready.copies.is_none() {
+        return;
+    }
     const COMPACT: u32 = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_COMPACT.0 as u32;
     C[C_CALL_COPIES].fetch_add(1, Ordering::Relaxed);
     if mode != COMPACT && mode != D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_CLONE.0 as u32 {
@@ -2326,8 +2337,7 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
             l4.ResourceBarrier(&[uav_barrier_for(&from_resource)]);
             l4.CopyRaytracingAccelerationStructure(gpu, from_gpu, how);
         }
-        if let (Some(f), Some(r)) = (&from_range, &range) {
-            let copies = &ready.copies;
+        if let (Some(f), Some(r), Some(copies)) = (&from_range, &range, &ready.copies) {
             copies.copy.bind(l);
             let quads = (f.len / 16) as u32;
             let groups = quads.div_ceil(64).clamp(1, MOST_GROUPS);
@@ -2345,8 +2355,8 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
         }
         // SAFETY: an open list; targeted UAV barriers on the written AS (and positions pool if copied).
         unsafe {
-            if from_range.is_some() && range.is_some() {
-                l4.ResourceBarrier(&[uav_barrier_for(&resource), uav_barrier_for(&ready.copies._pool)]);
+            if from_range.is_some() && range.is_some() && let Some(copies) = &ready.copies {
+                l4.ResourceBarrier(&[uav_barrier_for(&resource), uav_barrier_for(&copies._pool)]);
             } else {
                 l4.ResourceBarrier(&[uav_barrier_for(&resource)]);
             }
@@ -2685,6 +2695,10 @@ pub(crate) fn prebuild(inputs: u64, stream: u64) -> Option<[u64; 3]> {
         C[C_PREBUILD_CONSOLE].fetch_add(1, Ordering::Relaxed);
         return None;
     };
+    if ready.copies.is_none() {
+        C[C_PREBUILD_CONSOLE].fetch_add(1, Ordering::Relaxed);
+        return None;
+    }
     if stream != 0 {
         C[C_PREBUILD_STREAM].fetch_add(1, Ordering::Relaxed);
         static SAID: std::sync::Once = std::sync::Once::new();
@@ -3055,8 +3069,10 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
         // SAFETY: a live buffer.
         let base = unsafe { out.GetGPUVirtualAddress() };
         let mut at = 0u64;
-        if jobs.iter().any(|j| !j.decodes.is_empty()) {
-            ready.decode.bind(l);
+        if jobs.iter().any(|j| !j.decodes.is_empty())
+            && let Some(decode) = &ready.decode
+        {
+            decode.bind(l);
         }
         for job in &mut jobs {
             for &(g, (source, bias), triangles, swap) in &job.decodes {
@@ -3073,8 +3089,10 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                 C[C_DECODED].fetch_add(1, Ordering::Relaxed);
             }
         }
-        if jobs.iter().any(|j| !j.positions.is_empty()) {
-            ready.positions.bind(l);
+        if jobs.iter().any(|j| !j.positions.is_empty())
+            && let Some(positions) = &ready.positions
+        {
+            positions.bind(l);
         }
         for job in &mut jobs {
             for &(g, (source, bias), vertices, stride) in &job.positions {
@@ -3134,11 +3152,12 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
         let Some((offsets_gpu, data)) = l.scratch(bytes) else { continue };
         // SAFETY: `bytes` of upload memory the list holds; the offsets fit.
         unsafe { std::ptr::copy_nonoverlapping(offsets.as_ptr().cast::<u8>(), data, offsets.len() * 4) };
-        ready.copies.instances.bind(l);
+        let Some(copies) = &ready.copies else { continue };
+        copies.instances.bind(l);
         l.hold(Box::new(array.clone()));
         #[cfg(feature = "diagnostics")]
         count_instances(&job.described, table, offsets);
-        let array_gpu = ready.copies.gpu + array.at;
+        let array_gpu = copies.gpu + array.at;
         // SAFETY: an open list, live buffers.
         unsafe {
             let constants = [job.count, (table.len() / 2) as u32, bias, 0];
@@ -3154,7 +3173,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             l.list.SetComputeRootUnorderedAccessView(6, array_gpu);
             // The array may be written again in place: after any dispatch on this list that
             // read it.
-            l.list.ResourceBarrier(&[uav_barrier_for(&ready.copies._pool)]);
+            l.list.ResourceBarrier(&[uav_barrier_for(&copies._pool)]);
             l.list.Dispatch(job.count.div_ceil(64), 1, 1);
         }
         l.keep(&ready.counts);
@@ -3166,7 +3185,9 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
     if !written.is_empty() {
         let mut barriers = Vec::with_capacity(written.len() + 2);
         barriers.push(uav_barrier_for(&ready.counts));
-        barriers.push(uav_barrier_for(&ready.copies._pool));
+        if let Some(copies) = &ready.copies {
+            barriers.push(uav_barrier_for(&copies._pool));
+        }
         barriers.extend(written.iter().map(|w| {
             transition(w, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)
         }));
@@ -3451,8 +3472,10 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
     unsafe { l4.ResourceBarrier(&before) };
     l.used_pipeline("[layer: host ray-tracing builds]");
     // The copies of the positions, from what the builds read.
-    if !writes.is_empty() {
-        write_copies(&ready.copies, l, &jobs, &writes);
+    if !writes.is_empty()
+        && let Some(copies) = &ready.copies
+    {
+        write_copies(copies, l, &jobs, &writes);
         passes = true;
     }
     crate::cardzones::own(l, "layer: ray-tracing structure builds");

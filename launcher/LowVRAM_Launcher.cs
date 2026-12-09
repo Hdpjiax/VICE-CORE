@@ -169,9 +169,9 @@ namespace LowVramLauncher
 
             cbMode = AddRowCombo(p, "Perfil LowVRAM:", ref y, new[]
             {
-                "8g — 8 GB VRAM (Meta: 60 FPS @ ~1520p sin FG)",
-                "6g — 6 GB VRAM (Meta: 30 FPS @ ~1280p sin FG)",
-                "high — +8 GB VRAM (Meta: 120 FPS @ 1080p)",
+                "8g — 8 GB VRAM (Meta: 60 FPS @ ~1580p/1664x936 Nativo)",
+                "6g — 6 GB VRAM (Meta: 30 FPS @ 1280x720 Nativo)",
+                "high — 12 GB VRAM (Meta: 60 FPS @ 1920x1080 Nativo)",
                 "custom — Personalizado"
             });
             cbMode.SelectedIndexChanged += (s, e) => ApplyModePresetToUi();
@@ -182,9 +182,9 @@ namespace LowVramLauncher
             y += 28;
 
             cbResolution = AddRowCombo(p, "Resolución Salida:", ref y, new[] { "1664x936 (~1520/936p Opt)", "1920x1080 (Full HD)", "1280x720 (HD 6GB)", "2560x1440 (2K)" });
-            cbUpscaler = AddRowCombo(p, "Escalador:", ref y, new[] { "fsr (AMD FSR 3.1)", "dlss (NVIDIA DLSS)", "ditto (DittoSR)", "off (Nativo / Juego)" });
-            cbScale = AddRowCombo(p, "Escala Interna:", ref y, new[] { "0.6667 (FSR Calidad)", "0.79 (Alta Nitidez)", "0.58 (FSR Balanceado +FPS)", "0.50 (FSR Rendimiento)", "1.00 (100% Nativo)" });
-            cbRtHost = AddRowCombo(p, "Ray Tracing (Host):", ref y, new[] { "1 — Activado (Iluminación Normal)", "0 — Desactivado (Experimental, puede sobreexponer)" });
+            cbUpscaler = AddRowCombo(p, "Escalador:", ref y, new[] { "off (Nativo Sin Escalador)", "fsr (AMD FSR 3.1)", "dlss (NVIDIA DLSS)", "ditto (DittoSR)" });
+            cbScale = AddRowCombo(p, "Escala Interna:", ref y, new[] { "1.00 (100% Nativo)", "0.6667 (FSR Calidad)", "0.79 (Alta Nitidez)", "0.58 (FSR Balanceado +FPS)", "0.50 (FSR Rendimiento)" });
+            cbRtHost = AddRowCombo(p, "Ray Tracing (Host):", ref y, new[] { "0 — Desactivado (Empty-TLAS: -512MB VRAM +FPS)", "1 — Activado (RTGI + Sombras RT Completo)" });
             cbVrs = AddRowCombo(p, "VRS Hardware (3D):", ref y, new[] { "off — Desactivado (Cabello/Foliaje nítido)", "1x2 — Equilibrado (+FPS)", "2x2 — Máximo FPS (puede pixelar cabello)" });
             cbFg = AddRowCombo(p, "Frame Generation:", ref y, new[] { "off (Sin FG)", "2x (FSR 3.1 / DLSS)", "3x (MVFG)", "4x (MVFG)" });
             cbQuality = AddRowCombo(p, "Calidad General (GI/Agua):", ref y, new[] { "low (Mínimo VRAM / Máx FPS)", "medium (Equilibrado)", "high" });
@@ -294,38 +294,41 @@ namespace LowVramLauncher
             if (m == "6g")
             {
                 SelectStartsWith(cbResolution, "1280x720");
-                SelectStartsWith(cbScale, "0.6667");
-                SelectStartsWith(cbRtHost, "1");
+                SelectStartsWith(cbUpscaler, "off");
+                SelectStartsWith(cbScale, "1.00");
+                SelectStartsWith(cbRtHost, "0");
                 SelectStartsWith(cbVrs, "off");
                 SelectStartsWith(cbFg, "off");
-                SelectStartsWith(cbQuality, "low");
-                SelectStartsWith(cbShadows, "low");
+                SelectStartsWith(cbQuality, "medium");
+                SelectStartsWith(cbShadows, "medium");
                 SelectStartsWith(cbFpsCap, "30");
                 SelectStartsWith(cbStreamBudget, "2800");
             }
             else if (m == "8g")
             {
                 SelectStartsWith(cbResolution, "1664x936");
-                SelectStartsWith(cbScale, "0.6667");
-                SelectStartsWith(cbRtHost, "1");
+                SelectStartsWith(cbUpscaler, "off");
+                SelectStartsWith(cbScale, "1.00");
+                SelectStartsWith(cbRtHost, "0");
+                SelectStartsWith(cbVrs, "off");
+                SelectStartsWith(cbFg, "off");
+                SelectStartsWith(cbQuality, "medium");
+                SelectStartsWith(cbShadows, "medium");
+                SelectStartsWith(cbFpsCap, "60");
+                SelectStartsWith(cbStreamBudget, "3600");
+            }
+            else if (m == "high")
+            {
+                SelectStartsWith(cbResolution, "1920x1080");
+                SelectStartsWith(cbUpscaler, "off");
+                SelectStartsWith(cbScale, "1.00");
+                SelectStartsWith(cbRtHost, "0");
                 SelectStartsWith(cbVrs, "off");
                 SelectStartsWith(cbFg, "off");
                 SelectStartsWith(cbQuality, "medium");
                 SelectStartsWith(cbShadows, "medium");
                 SelectStartsWith(cbFpsCap, "60");
                 SelectStartsWith(cbStreamBudget, "4000");
-            }
-            else if (m == "high")
-            {
-                SelectStartsWith(cbResolution, "1920x1080");
-                SelectStartsWith(cbScale, "1.00");
-                SelectStartsWith(cbRtHost, "1");
-                SelectStartsWith(cbVrs, "off");
-                SelectStartsWith(cbFg, "off");
-                SelectStartsWith(cbQuality, "medium");
-                SelectStartsWith(cbShadows, "medium");
-                SelectStartsWith(cbFpsCap, "120");
-                SelectStartsWith(cbStreamBudget, "4600");
             }
         }
 
@@ -458,7 +461,7 @@ namespace LowVramLauncher
                 UseShellExecute = false
             };
 
-            string cardBudget = mode == "6g" ? "5120" : (mode == "8g" ? "10240" : "");
+            string cardBudget = mode == "6g" ? "5120" : (mode == "8g" ? "7168" : "10240");
             var args = new List<string> { "run", "\"" + titleExe + "\"", "--execute" };
             if (chkSeriesS.Checked) { args.Add("--console"); args.Add("series-s"); }
             args.Add("--stream-budget"); args.Add(streamMb);
@@ -480,8 +483,8 @@ namespace LowVramLauncher
             psi.EnvironmentVariables["LARP_RT"] = rtHost;
             psi.EnvironmentVariables["LARP_VRS"] = vrs;
             psi.EnvironmentVariables["LARP_LOW_VRAM"] = mode;
-            psi.EnvironmentVariables["LARP_TEXHEAP_MB"] = mode == "6g" ? "32" : "64";
-            if (mode != "6g") psi.EnvironmentVariables["LARP_PACK_COPIES"] = "0";
+            psi.EnvironmentVariables["LARP_TEXHEAP_MB"] = mode == "6g" ? "32" : (mode == "8g" ? "48" : "64");
+            if (mode == "high") psi.EnvironmentVariables["LARP_PACK_COPIES"] = "0";
             psi.EnvironmentVariables["LARP_PRELOAD_THREADS"] = "6";
             psi.EnvironmentVariables["LARP_PROMPTS"] = prompts;
             psi.EnvironmentVariables["LARP_KEEP_GAME_TAA"] = "1";
