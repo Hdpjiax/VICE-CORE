@@ -239,7 +239,7 @@ namespace LowVramLauncher
             cbDisplayMode = AddRowCombo(p, "Modo de Ventana:", ref y, new[] { "borderless (Sin bordes)", "windowed (Ventana)" });
             cbFpsCap = AddRowCombo(p, "Límite FPS:", ref y, new[] { "60", "30", "40", "120", "240" });
             cbStreamBudget = AddRowCombo(p, "Stream Budget (MB):", ref y, new[] { "3072 (8GB Estable)", "2400 (6GB Estable)", "3584 (12GB)", "3900", "4000" });
-            cbCardBudget = AddRowCombo(p, "Límite VRAM (MB):", ref y, new[] { "7168 (7 GB · Recomendado 8GB)", "5120 (5 GB · 6GB)", "8192 (8 GB)", "10240 (10 GB · 12GB+)", "auto (Sin tope)" });
+            cbCardBudget = AddRowCombo(p, "Límite VRAM (MB):", ref y, new[] { "8192 (8 GB · Recomendado 8GB)", "7168 (7 GB)", "5120 (5 GB · 6GB)", "10240 (10 GB · 12GB+)", "auto (Sin tope)" });
             cbLang = AddRowCombo(p, "Idioma Menú F10:", ref y, new[] { "es", "en" });
 
             y += 6;
@@ -495,7 +495,7 @@ namespace LowVramLauncher
                 SelectStartsWith(cbTexDetail, "full");
                 SelectStartsWith(cbFpsCap, "60");
                 SelectStartsWith(cbStreamBudget, "3072");
-                SelectStartsWith(cbCardBudget, "7168");
+                SelectStartsWith(cbCardBudget, "8192");
             }
             else if (m == "high")
             {

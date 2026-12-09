@@ -245,29 +245,13 @@ fn offered_by(generator: Generator) -> Result<u32, String> {
 }
 
 /// The generator [`ask_generator`] named; unless it named one, DLSS where it
-/// can generate, else MVFG on Low-VRAM/AMD (`LARP_FG_PREFER_MVFG=1` or
-/// `LARP_LOW_VRAM` set, unless `LARP_FG_PREFER_MVFG=0`), else FSR where it can.
-fn prefer_mvfg_default() -> bool {
-    static PREFER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *PREFER.get_or_init(|| {
-        if let Ok(v) = std::env::var("LARP_FG_PREFER_MVFG") {
-            let t = v.trim();
-            return t != "0"
-                && !t.eq_ignore_ascii_case("off")
-                && !t.eq_ignore_ascii_case("false")
-                && !t.eq_ignore_ascii_case("no");
-        }
-        std::env::var_os("LARP_LOW_VRAM").is_some()
-    })
-}
-
+/// can generate, else FSR where it can, else MVFG where it can.
 fn chosen() -> Generator {
     match ASKED_GENERATOR.load(Relaxed) {
         1 => Generator::Dlss,
         2 => Generator::Fsr,
         3 => Generator::Mvfg,
         4 => Generator::Ditto,
-        _ if !can(Generator::Dlss) && prefer_mvfg_default() && can(Generator::Mvfg) => Generator::Mvfg,
         _ if !can(Generator::Dlss) && can(Generator::Fsr) => Generator::Fsr,
         _ if !can(Generator::Dlss) && can(Generator::Mvfg) => Generator::Mvfg,
         _ => Generator::Dlss,
