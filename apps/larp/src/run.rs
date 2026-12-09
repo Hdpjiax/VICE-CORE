@@ -98,7 +98,14 @@ pub fn run(
         Console::SeriesS => larp_hle::console::Console::SeriesS,
     });
     println!("console        {}", larp_hle::console::current().name());
-    larp_hle::cardmem::ask(card_budget.map(|mb| mb << 20));
+    let effective_card_budget = card_budget.or_else(|| {
+        match std::env::var("LARP_LOW_VRAM").ok()?.trim().to_ascii_lowercase().as_str() {
+            "6g" | "6gb" | "6" => Some(5120),
+            "8g" | "8gb" | "8" => Some(7168),
+            _ => None,
+        }
+    });
+    larp_hle::cardmem::ask(effective_card_budget.map(|mb| mb << 20));
     let dlls = larp_loader::load_title_dlls(image.info(), title_dir, &images, &wanted)?;
     for (name, dll) in &dlls {
         println!("title dll      {name} at {:#x}", dll.base());

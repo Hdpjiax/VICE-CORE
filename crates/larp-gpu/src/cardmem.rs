@@ -114,26 +114,26 @@ pub(crate) struct Figures {
 }
 
 impl Figures {
-    /// What the layer aims to stay under: the budget less a sixteenth of
-    /// it, at least [`MARGIN_LEAST`].
+    /// What the layer aims to stay under: the budget less an eighth of
+    /// it, at least [`MARGIN_LEAST`], keeping generous headroom so WDDM
+    /// on 6-8 GB cards never spills active textures into shared RAM.
     pub(crate) fn target(&self) -> u64 {
-        self.budget.saturating_sub((self.budget / 16).max(MARGIN_LEAST))
+        self.budget.saturating_sub((self.budget / 8).max(MARGIN_LEAST))
     }
 
     /// The free space the streamed textures' heaps are held at while the
-    /// use is near the target (`crate::mips` `Store::trim`): what the
-    /// textures of the next frames take with no heap made. A sixteenth of
-    /// the budget, between [`RESERVE_LEAST`] and [`RESERVE_MOST`].
+    /// use is near the target (`crate::mips` `Store::trim`): aligned with
+    /// 16 MiB texture heaps.
     pub(crate) fn reserve(&self) -> u64 {
         (self.budget / 16).clamp(RESERVE_LEAST, RESERVE_MOST)
     }
 }
 
 /// The least margin between the budget and the target.
-const MARGIN_LEAST: u64 = 256 << 20;
+const MARGIN_LEAST: u64 = 512 << 20;
 /// The bounds of [`Figures::reserve`].
-const RESERVE_LEAST: u64 = 256 << 20;
-const RESERVE_MOST: u64 = 1 << 30;
+const RESERVE_LEAST: u64 = 192 << 20;
+const RESERVE_MOST: u64 = 768 << 20;
 
 /// How long figures are held when no frame begins (a load).
 const HELD: Duration = Duration::from_millis(50);
@@ -367,7 +367,7 @@ pub(crate) fn line(a: &crate::hostmem::Account, kept: u64) -> String {
     let heaps = crate::texheap::blocks().map_or(String::new(), |[blocks, pooled, all]| {
         format!(
             "; the streamed textures' heaps: {blocks} of {} MB, {} MB in heaps of one texture",
-            mb(crate::texheap::BLOCK),
+            mb(crate::texheap::block_bytes()),
             mb(all.saturating_sub(pooled))
         )
     });
@@ -418,5 +418,17 @@ mod tests {
         assert!(!packs_on(true, true, gb(6) + (512 << 20)));
         assert!(!packs_on(true, true, gb(10) - 1));
         assert!(!packs_on(false, true, gb(6)));
+    }
+
+    #[test]
+    fn low_vram_6gb_and_8gb_targets_keep_safe_headroom() {
+        let mb = |n: u64| n << 20;
+        let f6 = super::Figures { budget: mb(5120), system: mb(6144), used: 0 };
+        assert_eq!(f6.target(), mb(4480));
+        assert_eq!(f6.reserve(), mb(320));
+
+        let f8 = super::Figures { budget: mb(7168), system: mb(8192), used: 0 };
+        assert_eq!(f8.target(), mb(6272));
+        assert_eq!(f8.reserve(), mb(448));
     }
 }
