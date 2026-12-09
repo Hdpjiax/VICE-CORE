@@ -190,7 +190,7 @@ namespace LowVramLauncher
             cbQuality = AddRowCombo(p, "Calidad General (GI/Agua):", ref y, new[] { "low (Mínimo VRAM / Máx FPS)", "medium (Equilibrado)", "high" });
             cbShadows = AddRowCombo(p, "Calidad Sombras / Sol:", ref y, new[] { "low", "medium", "high" });
             cbAsync = AddRowCombo(p, "Async Compute GPU:", ref y, new[] { "on", "off" });
-            cbFpsCap = AddRowCombo(p, "Límite FPS:", ref y, new[] { "60", "30", "40", "120", "0 (Sin límite)" });
+            cbFpsCap = AddRowCombo(p, "Límite FPS:", ref y, new[] { "60", "30", "40", "120", "240" });
             cbStreamBudget = AddRowCombo(p, "Stream Budget (MB):", ref y, new[] { "3600 (8GB Opt)", "2800 (6GB Opt)", "3200", "4000", "4600 (+8GB)" });
 
             y += 6;
@@ -370,7 +370,7 @@ namespace LowVramLauncher
                 // Apply real GPU & settings.ini options
                 settings["resolution"] = res;
                 settings["frame_rate"] = fps;
-                settings["desired_fps"] = fps == "0" ? "60" : fps;
+                settings["desired_fps"] = (fps == "120" || fps == "240") ? "60" : fps;
                 settings["upscaler"] = upscaler;
                 settings["upscaler_mode"] = "balanced";
                 settings["upscaler_sharpening"] = "0.3";
@@ -407,14 +407,7 @@ namespace LowVramLauncher
                 settings["small_cull_threshold"] = "2";
                 settings["grass_lod"] = "0.5";
                 settings["object_detail_distance"] = "0.75";
-                settings["directional_screen_space_shadow_quality"] = "1";
-                settings["world_height_shadow_quality"] = "1";
-                settings["imposter_quality"] = "low";
-                settings["deepsurface_quality"] = "low";
-                settings["alpha_transmission"] = "low";
-                settings["pom_quality"] = "low";
-                settings["hair_simulation_quality"] = "low";
-                settings["texture_detail"] = mode == "6g" ? "2 levels down" : "1 level down";
+                settings["texture_detail"] = mode == "6g" ? "1 level down" : "full";
                 settings["taa"] = "2";
                 settings["motion_blur"] = "off";
 
@@ -423,7 +416,7 @@ namespace LowVramLauncher
                 // Write options.ini
                 File.WriteAllText(optionsIniPath, string.Format(
                     "frame_rate = {0}\r\nstream_budget = {1}\r\nfsr_fg_version = 3.1\r\n",
-                    fps == "0" ? "60" : fps, streamMb), Encoding.UTF8);
+                    (fps == "120" || fps == "240") ? "60" : fps, streamMb), Encoding.UTF8);
 
                 // Write menu.ini overrides for launcher options
                 var menuIni = File.Exists(menuIniPath) ? ParseIni(menuIniPath) : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -474,7 +467,7 @@ namespace LowVramLauncher
                 UseShellExecute = false
             };
 
-            string cardBudget = mode == "6g" ? "5120" : (mode == "8g" ? "8192" : "");
+            string cardBudget = mode == "6g" ? "5120" : (mode == "8g" ? "10240" : "");
             var args = new List<string> { "run", "\"" + titleExe + "\"", "--execute" };
             if (chkSeriesS.Checked) { args.Add("--console"); args.Add("series-s"); }
             args.Add("--stream-budget"); args.Add(streamMb);
@@ -497,10 +490,10 @@ namespace LowVramLauncher
             psi.EnvironmentVariables["LARP_VRS"] = vrs;
             psi.EnvironmentVariables["LARP_LOW_VRAM"] = mode;
             psi.EnvironmentVariables["LARP_TEXHEAP_MB"] = mode == "6g" ? "16" : "32";
+            if (mode != "6g") psi.EnvironmentVariables["LARP_PACK_COPIES"] = "0";
             psi.EnvironmentVariables["LARP_PRELOAD_THREADS"] = "6";
             psi.EnvironmentVariables["LARP_PROMPTS"] = prompts;
             psi.EnvironmentVariables["LARP_KEEP_GAME_TAA"] = "1";
-            psi.EnvironmentVariables["LARP_CARD_TIMES"] = "1";
             psi.EnvironmentVariables["LARP_ANTILAG2"] = "0";
             psi.EnvironmentVariables["LARP_FG_HUDLESS"] = "0";
             psi.EnvironmentVariables["LARP_FSR_FG_PROXY"] = "0";
