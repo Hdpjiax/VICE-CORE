@@ -2091,12 +2091,23 @@ impl Shadow {
     /// the copies of memory the GPU owns.
     fn fed_copy(start: u64, len: u64) -> Option<Shadow> {
         let size = len.next_multiple_of(1 << 16);
-        let (buffer, heap) = host()?.uav_buffer_in_heap(crate::hostmem::Pool::FedHeap, size, LEAD)?;
+        let h = host()?;
+        let zero_copy_allowed = std::env::var_os("LARP_FED_ZERO_COPY").is_none_or(|v| v != "0");
+        let (buffer, heap, data, mapped) = if zero_copy_allowed
+            && let Some((buffer, heap, ptr)) =
+                h.uav_mapped_buffer_in_heap(crate::hostmem::Pool::FedHeap, size, LEAD)
+        {
+            (buffer, heap, ptr, true)
+        } else {
+            let (buffer, heap) = h.uav_buffer_in_heap(crate::hostmem::Pool::FedHeap, size, LEAD)?;
+            (buffer, heap, std::ptr::null_mut(), false)
+        };
         crate::host::name(&buffer, || format!("the title's graphics heap {start:#x}+{len:#x}, fed in the card's memory"));
         // SAFETY: a live buffer.
         let gpu = unsafe { buffer.GetGPUVirtualAddress() };
-        let mut shadow = Shadow::new(buffer, std::ptr::null_mut(), gpu, start, len);
+        let mut shadow = Shadow::new(buffer, data, gpu, start, len);
         *shadow.watched.get_mut() = NOT_WATCHED;
+        shadow.mapped = mapped;
         shadow.owned = true;
         shadow.fed = true;
         shadow.lines = Some(Lines { heap, bytes: size, made: Mutex::new(Vec::new()) });
@@ -2172,6 +2183,11 @@ impl Shadow {
     /// Whether this is the fed heap ([`Shadow::fed_copy`]).
     pub(crate) fn fed(&self) -> bool {
         self.fed
+    }
+
+    /// Mapped CPU pointer if this shadow buffer lives in `GPU_UPLOAD` memory.
+    pub(crate) fn cpu_ptr(&self) -> Option<*mut u8> {
+        (!self.data.is_null()).then_some(self.data)
     }
 
     /// Whether what shaders write stays in the host buffer with nothing to

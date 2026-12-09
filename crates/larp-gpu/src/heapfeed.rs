@@ -385,7 +385,21 @@ impl Feed {
     /// first; what of it is not used stays there for the caller to drop
     /// with the lock let go. `Err`: the range needs upload memory not yet
     /// made, and nothing was taken or queued.
-    fn queue(&mut self, start: usize, from: usize, to: usize, made: &mut Option<Made>) -> Result<(), Want> {
+    fn queue(
+        &mut self,
+        start: usize,
+        from: usize,
+        to: usize,
+        cpu_dst: Option<*mut u8>,
+        made: &mut Option<Made>,
+    ) -> Result<(), Want> {
+        if let Some(base_ptr) = cpu_dst {
+            // GPU_UPLOAD zero-copy fast path: write directly in-place to VRAM,
+            // bypassing staging arenas and CopyBufferRegion commands entirely.
+            let dst = unsafe { base_ptr.add(from - start) };
+            take(from, dst, to - from);
+            return Ok(());
+        }
         let len = (to - from) as u64;
         let Piece { buffer, offset, data, arena } = self.staging.cut_from(len, made)?;
         // With the check: taken into the model, and from there into the
@@ -425,6 +439,7 @@ pub(crate) fn fill(shadow: &Arc<Shadow>) -> bool {
     let (start, len) = shadow.span();
     let (start, end) = (start as usize, (start + len) as usize);
     let mut made: Option<Made> = None;
+    let cpu_dst = shadow.cpu_ptr();
     loop {
         let mut feed = feed();
         if feed.heap.is_some() {
@@ -436,7 +451,7 @@ pub(crate) fn fill(shadow: &Arc<Shadow>) -> bool {
         if check_on() {
             feed.model = Some(vec![0; end - start]);
         }
-        if let Err(want) = feed.queue(start, start, end, &mut made) {
+        if let Err(want) = feed.queue(start, start, end, cpu_dst, &mut made) {
             #[cfg(feature = "diagnostics")]
             {
                 feed.model = None;
@@ -468,10 +483,16 @@ pub(crate) fn fill(shadow: &Arc<Shadow>) -> bool {
         RANGE[1].store(end as u64, Ordering::Release);
         drop(feed);
         drop(made);
-        tracing::info!(
-            "the title's graphics heap {start:#x}+{len:#x}: one buffer in the card's memory, fed from title memory at the \
-             title's announcements through the copy queue; nothing compared, nothing fetched back, no guards"
-        );
+        if cpu_dst.is_some() {
+            tracing::info!(
+                "the title's graphics heap {start:#x}+{len:#x}: mapped in GPU_UPLOAD (zero-copy in-place, 0 CopyBufferRegion)"
+            );
+        } else {
+            tracing::info!(
+                "the title's graphics heap {start:#x}+{len:#x}: one buffer in the card's memory, fed from title memory at the \
+                 title's announcements through the copy queue; nothing compared, nothing fetched back, no guards"
+            );
+        }
         return true;
     }
 }
@@ -658,13 +679,14 @@ pub fn written(address: usize, len: usize, event: Event) {
             return;
         };
         let (start, from, to) = (heap.start, at.max(heap.start), end.min(heap.end));
+        let cpu_dst = heap.shadow.cpu_ptr();
         // The range that wants upload memory, and where it begins.
         let mut wanted: Option<(Want, usize)> = None;
         if from < to {
             let pieces = outside(from, to, &feed.cards_own);
             let mut kept = 0;
             for (a, b) in pieces {
-                match feed.queue(start, a, b, &mut made) {
+                match feed.queue(start, a, b, cpu_dst, &mut made) {
                     Ok(()) => {
                         kept += b - a;
                         count(2 * event as usize, 1);

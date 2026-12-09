@@ -18329,6 +18329,52 @@ impl Host {
         Some((buffer, heap))
     }
 
+    /// Creates a `GPU_UPLOAD`-backed heap and placed UAV buffer mapped for CPU
+    /// zero-copy writes (e.g. fed graphics heap), when `GPUUploadHeapSupported`
+    /// is advertised by the host driver.
+    pub(crate) fn uav_mapped_buffer_in_heap(
+        &self,
+        pool: Pool,
+        size: u64,
+        lead: u64,
+    ) -> Option<(ID3D12Resource, ID3D12Heap, *mut u8)> {
+        let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS16::default();
+        let asked = unsafe {
+            self.device.CheckFeatureSupport(
+                D3D12_FEATURE_D3D12_OPTIONS16,
+                (&raw mut options).cast(),
+                size_of_val(&options) as u32,
+            )
+        };
+        if asked.is_err() || !options.GPUUploadHeapSupported.as_bool() {
+            return None;
+        }
+        let desc = D3D12_HEAP_DESC {
+            SizeInBytes: lead.saturating_add(size).max(1),
+            Properties: D3D12_HEAP_PROPERTIES {
+                Type: D3D12_HEAP_TYPE_GPU_UPLOAD,
+                ..Default::default()
+            },
+            Alignment: 0,
+            Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,
+        };
+        let mut heap: Option<ID3D12Heap> = None;
+        let made = unsafe { self.device.CreateHeap(&desc, &mut heap) };
+        let heap = made.ok().and(heap)?;
+        let buffer = self.uav_buffer_from(&heap, lead, size)?;
+        let mut ptr: *mut std::ffi::c_void = std::ptr::null_mut();
+        if unsafe { buffer.Map(0, None, Some(&mut ptr)) }.is_err() || ptr.is_null() {
+            return None;
+        }
+        crate::made::at("card buffer (GPU_UPLOAD)", size);
+        MADE[4].fetch_add(1, Ordering::Relaxed);
+        MADE[5].fetch_add(size, Ordering::Relaxed);
+        crate::hostmem::heap(pool, &heap);
+        crate::residency::set_heap(&self.device, &heap, crate::residency::Priority::Elevated);
+        note_buffer("unordered access, GPU_UPLOAD heap", &buffer, size);
+        Some((buffer, heap, ptr.cast()))
+    }
+
     /// A heap of `bytes` in the card's memory for buffers only, made zeroed,
     /// counted in `pool` (`crate::hostmem`) until the host destroys it: for
     /// buffers placed in it by its maker ([`Host::uav_buffer_from`],
