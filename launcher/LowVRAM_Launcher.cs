@@ -544,9 +544,14 @@ namespace LowVramLauncher
                 string parent = Directory.GetParent(baseDir) != null ? Directory.GetParent(baseDir).FullName : baseDir;
                 var candidates = new[]
                 {
+                    Path.Combine(baseDir, "ViceTrainer.exe"),
+                    Path.Combine(baseDir, "GTAVI_ViceTrainer", "ViceTrainer.exe"),
+                    Path.Combine(parent, "GTAVI_ViceTrainer", "ViceTrainer.exe"),
+                    Path.Combine(dl, "GTAVI_ViceTrainer", "ViceTrainer.exe"),
                     Path.Combine(baseDir, "GTAVI_ViceTrainer", "GTAVI_ViceTrainer.exe"),
                     Path.Combine(parent, "GTAVI_ViceTrainer", "GTAVI_ViceTrainer.exe"),
-                    Path.Combine(dl, "GTAVI_ViceTrainer", "GTAVI_ViceTrainer.exe")
+                    Path.Combine(dl, "GTAVI_ViceTrainer", "GTAVI_ViceTrainer.exe"),
+                    Path.Combine(dl, "GTAVI_ViceTrainer", "GTAVI_ModMenu.exe")
                 };
                 foreach (var c in candidates)
                 {
