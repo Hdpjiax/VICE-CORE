@@ -35,6 +35,14 @@ const ARENA: u64 = 16 << 20;
 const ARENA_PIECE_MOST: u64 = 4 << 20;
 const IDLE_MS: u64 = 5_000;
 
+fn idle_ms() -> u64 {
+    static MS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *MS.get_or_init(|| match std::env::var("LARP_LOW_VRAM").ok().as_deref().map(str::trim) {
+        Some("6g" | "6gb" | "6" | "8g" | "8gb" | "8") => 1_500,
+        _ => IDLE_MS,
+    })
+}
+
 /// Upload memory cut for one upload: the CPU writes the piece, and the
 /// copy of the submission that takes it reads it.
 pub(crate) struct Piece {
@@ -72,7 +80,7 @@ impl Usage {
     }
 
     fn expired(&mut self, finished: u64, now: u64) -> bool {
-        self.reusable(finished) && now.saturating_sub(*self.idle_since.get_or_insert(now)) >= IDLE_MS
+        self.reusable(finished) && now.saturating_sub(*self.idle_since.get_or_insert(now)) >= idle_ms()
     }
 }
 

@@ -102,9 +102,17 @@ pub fn run(
         match std::env::var("LARP_LOW_VRAM").ok()?.trim().to_ascii_lowercase().as_str() {
             "6g" | "6gb" | "6" => Some(5120),
             "8g" | "8gb" | "8" => Some(7168),
+            "high" | "+8g" | "120" => None,
             _ => None,
         }
     });
+    if let Some(profile) = std::env::var("LARP_LOW_VRAM").ok().filter(|s| !s.trim().is_empty()) {
+        println!(
+            "profile        LowVRAM={} (card_budget={})",
+            profile.trim(),
+            effective_card_budget.map_or_else(|| "auto".to_owned(), |mb| format!("{mb} MB"))
+        );
+    }
     larp_hle::cardmem::ask(effective_card_budget.map(|mb| mb << 20));
     let dlls = larp_loader::load_title_dlls(image.info(), title_dir, &images, &wanted)?;
     for (name, dll) in &dlls {

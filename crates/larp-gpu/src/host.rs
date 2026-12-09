@@ -1165,15 +1165,20 @@ pub(crate) fn ram_idle_ms(avail_phys: Option<u64>) -> u64 {
     const NORMAL_MS: u64 = 10_000;
     const MODERATE_MS: u64 = 5_000;
     const HIGH_MS: u64 = 2_000;
+    let base = match std::env::var("LARP_LOW_VRAM").ok().as_deref().map(str::trim) {
+        Some("6g" | "6gb" | "6") => 2_000,
+        Some("8g" | "8gb" | "8") => 3_000,
+        _ => NORMAL_MS,
+    };
     let Some(avail) = avail_phys else {
-        return NORMAL_MS;
+        return base;
     };
     if avail < 2 * GIB {
-        HIGH_MS
+        HIGH_MS.min(base)
     } else if avail < 4 * GIB {
-        MODERATE_MS
+        MODERATE_MS.min(base)
     } else {
-        NORMAL_MS
+        base
     }
 }
 
