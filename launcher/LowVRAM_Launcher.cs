@@ -704,14 +704,14 @@ namespace LowVramLauncher
                 settings["transfer_queues_enabled"] = "on";
                 settings["global_illumination_quality"] = FirstToken(cbGi.SelectedItem.ToString());
                 settings["directional_shadow_quality"] = FirstToken(cbShadows.SelectedItem.ToString());
-                settings["local_shadow_quality"] = "medium";
+                settings["local_shadow_quality"] = "high";
                 settings["lighting_quality"] = FirstToken(cbLighting.SelectedItem.ToString());
                 settings["reflection_quality"] = FirstToken(cbReflect.SelectedItem.ToString());
                 settings["volumetrics_quality"] = FirstToken(cbVolum.SelectedItem.ToString());
                 settings["water_quality"] = FirstToken(cbWater.SelectedItem.ToString());
                 settings["bvh_quality"] = "medium";
                 settings["rt_directional_shadows"] = "medium";
-                settings["rt_local_shadows"] = "medium";
+                settings["rt_local_shadows"] = "off";
                 settings["rt_lod_light_shadows"] = "off";
                 settings["rt_dynamic_shadows"] = chkRtDyn.Checked ? "on" : "off";
                 settings["texture_detail"] = cbTexDetail.SelectedItem.ToString().Split('(')[0].Trim();
