@@ -1954,12 +1954,32 @@ pub unsafe fn on_game_tick(base: usize) {
                     if unsafe { engine::ped_vehicle(base, ped) }.is_some() {
                         toast_update = Some("Bajate del vehiculo para cambiar personaje!".to_owned());
                     } else if let Some((hash, name)) = target {
-                        let same_model = unsafe { engine::entity_model_hash(ped) } == Some(hash);
-                        let donor_outfit = if same_model {
-                            unsafe { engine::outfit_capture_items(base, ped) }
-                        } else {
-                            Vec::new()
-                        };
+                        let mut donor_outfit = unsafe { engine::outfit_capture_items(base, ped) };
+                        if donor_outfit.is_empty() {
+                            if let Ok(g_st) = STATE.try_lock()
+                                && let Some(s) = g_st.as_ref()
+                                && !s.outfit_original.is_empty()
+                            {
+                                donor_outfit = s.outfit_original.clone();
+                            }
+                        }
+                        if donor_outfit.is_empty() {
+                            if let Ok(txt) = std::fs::read_to_string(data_file("modmenu_outfit.txt")) {
+                                for line in txt.lines() {
+                                    let l = line.trim();
+                                    if l.is_empty() || l.starts_with('#') { continue; }
+                                    if let Some((a, b)) = l.split_once(':')
+                                        && let (Ok(h), Ok(v)) = (u32::from_str_radix(a.trim(), 16), u32::from_str_radix(b.trim(), 16))
+                                    {
+                                        donor_outfit.push(OutfitItem { hash: h, variant: v });
+                                    }
+                                }
+                            }
+                        }
+                        crate::log_line(&format!(
+                            "[Swap] Requesting {name} ({hash:#x}), donor_outfit={}",
+                            donor_outfit.len()
+                        ));
                         if let Some((model_id, _)) = unsafe { engine::lookup_model(base, hash) } {
                             let req_word = if unsafe { engine::model_loaded(base, model_id) } {
                                 0
@@ -2025,14 +2045,16 @@ pub unsafe fn on_game_tick(base: usize) {
                                 toast_update = Some("Skin restaurado al personaje original!".to_owned());
                             }
                         } else {
-                            let (_, lucia_hash) = g::CHARACTER_MODELS[1];
-                            let same_model =
-                                unsafe { engine::entity_model_hash(ped) } == Some(lucia_hash);
-                            let donor_outfit = if same_model {
-                                unsafe { engine::outfit_capture_items(base, ped) }
-                            } else {
-                                Vec::new()
-                            };
+                        let (_, lucia_hash) = g::CHARACTER_MODELS[1];
+                        let mut donor_outfit = unsafe { engine::outfit_capture_items(base, ped) };
+                        if donor_outfit.is_empty() {
+                            if let Ok(g_st) = STATE.try_lock()
+                                && let Some(s) = g_st.as_ref()
+                                && !s.outfit_original.is_empty()
+                            {
+                                donor_outfit = s.outfit_original.clone();
+                            }
+                        }
                             if let Some((model_id, _)) = unsafe { engine::lookup_model(base, lucia_hash) } {
                                 let req_word = if unsafe { engine::model_loaded(base, model_id) } {
                                     0
@@ -2699,7 +2721,10 @@ pub unsafe fn on_game_tick(base: usize) {
                             unsafe { engine::release_model_request(base, req_word) };
                         }
                     } else if unsafe { engine::outfit_request_is_loaded(base, outfit_handle) } {
-                        let _ = unsafe { engine::outfit_apply_loaded(base, new_ped, outfit_handle) };
+                        let applied = unsafe { engine::outfit_apply_loaded(base, new_ped, outfit_handle) };
+                        crate::log_line(&format!(
+                            "[Swap] outfit_apply_loaded({name}) -> {applied}"
+                        ));
                         unsafe { engine::outfit_release(base, outfit_handle) };
                         finalize_swap = Some((new_ped, new_slot, hash, req_word, name, save_skin));
                     } else if started.elapsed() < Duration::from_secs(4) {

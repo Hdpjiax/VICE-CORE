@@ -48,7 +48,7 @@ namespace LowVramLauncher
         private readonly Color TextDim = Color.FromArgb(148, 165, 192);
 
         // Tab buttons & containers
-        private Button tabBtnMain, tabBtnGfx, tabBtnPaths;
+        private PremiumButton tabBtnMain, tabBtnGfx, tabBtnPaths;
         private Panel tabPageMain, tabPageGfx, tabPagePaths;
 
         // Mode & Graphics controls
@@ -67,7 +67,67 @@ namespace LowVramLauncher
         private NeonBar barGpu, barVram, barRam, barLaunch;
         private Timer refreshTimer, launchAnimTimer;
         private int launchAnimStep = 0;
-        private Button btnLaunch, btnSaveOnly, btnTrainer;
+        private PremiumButton btnLaunch, btnSaveOnly, btnTrainer;
+
+        class PremiumButton : Control
+        {
+            public Color Bg1 { get; set; }
+            public Color Bg2 { get; set; }
+            public Color BorderCol { get; set; }
+            public Color HoverBorder { get; set; }
+            public int Radius { get; set; }
+            public bool IsActive { get; set; }
+            private bool _hover = false;
+            private bool _down = false;
+
+            public PremiumButton()
+            {
+                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+                Cursor = Cursors.Hand;
+                Radius = 8;
+                Bg1 = Color.FromArgb(24, 34, 56);
+                Bg2 = Color.FromArgb(18, 26, 44);
+                BorderCol = Color.FromArgb(46, 64, 98);
+                HoverBorder = Color.FromArgb(0, 229, 255);
+                ForeColor = Color.White;
+                Font = new Font("Segoe UI", 9.2f, FontStyle.Bold);
+            }
+
+            protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+            protected override void OnMouseLeave(EventArgs e) { _hover = false; _down = false; Invalidate(); base.OnMouseLeave(e); }
+            protected override void OnMouseDown(MouseEventArgs e) { _down = true; Invalidate(); base.OnMouseDown(e); }
+            protected override void OnMouseUp(MouseEventArgs e) { _down = false; Invalidate(); base.OnMouseUp(e); }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                var g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                var rc = new Rectangle(0, 0, Width - 1, Height - 1);
+                using (var path = RoundRect(rc, Radius))
+                {
+                    Color c1 = _down ? ControlPaint.Dark(Bg1, 0.1f) : (_hover ? ControlPaint.Light(Bg1, 0.08f) : Bg1);
+                    Color c2 = _down ? ControlPaint.Dark(Bg2, 0.1f) : (_hover ? ControlPaint.Light(Bg2, 0.08f) : Bg2);
+                    using (var br = new LinearGradientBrush(rc, c1, c2, 15f))
+                        g.FillPath(br, path);
+                    using (var pen = new Pen(IsActive || _hover ? HoverBorder : BorderCol, IsActive ? 1.5f : 1f))
+                        g.DrawPath(pen, path);
+                }
+                TextRenderer.DrawText(g, Text, Font, rc, ForeColor,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            }
+
+            private static GraphicsPath RoundRect(Rectangle r, int rad)
+            {
+                var p = new GraphicsPath();
+                int d = rad * 2;
+                p.AddArc(r.X, r.Y, d, d, 180, 90);
+                p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+                p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+                p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+                p.CloseFigure();
+                return p;
+            }
+        }
 
         class NeonBar : Control
         {
@@ -372,10 +432,10 @@ namespace LowVramLauncher
             header.Controls.Add(lblTitle);
             header.Controls.Add(lblSub);
 
-            // Navigation Tabs inside Header right
-            tabBtnMain = MakeTabButton("⚡ Inicio y Modos", 595, true);
-            tabBtnGfx = MakeTabButton("🎨 Gráficos y Controles", 740, false);
-            tabBtnPaths = MakeTabButton("📁 Rutas PC / Portable", 900, false);
+            // Navigation Tabs inside Header right (clean, no clipping, rounded pills)
+            tabBtnMain = MakeTabButton("Inicio & Modos", 568, 146, true);
+            tabBtnGfx = MakeTabButton("Gráficos & Controles", 722, 168, false);
+            tabBtnPaths = MakeTabButton("Rutas & Logs", 898, 134, false);
             tabBtnMain.Click += (s, e) => SwitchTab(0);
             tabBtnGfx.Click += (s, e) => SwitchTab(1);
             tabBtnPaths.Click += (s, e) => SwitchTab(2);
@@ -392,22 +452,60 @@ namespace LowVramLauncher
             barLaunch = new NeonBar { Location = new Point(0, 1), Size = new Size(1060, 4), ValueRatio = 0f, Visible = false };
             footer.Controls.Add(barLaunch);
 
-            btnLaunch = MakeButton("▶  GUARDAR E INICIAR GTA VI", AccentGreen, Color.Black, 260, 44);
-            btnLaunch.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
-            btnLaunch.Location = new Point(20, 12);
+            btnLaunch = new PremiumButton
+            {
+                Text = "INICIAR GTA VI",
+                Location = new Point(20, 15),
+                Size = new Size(235, 44),
+                Bg1 = Color.FromArgb(16, 185, 129),
+                Bg2 = Color.FromArgb(6, 182, 212),
+                BorderCol = Color.FromArgb(52, 211, 153),
+                HoverBorder = Color.White,
+                ForeColor = Color.FromArgb(6, 12, 20),
+                Font = new Font("Segoe UI", 10.5f, FontStyle.Bold)
+            };
             btnLaunch.Click += (s, e) => SaveAndLaunch(true);
 
-            btnSaveOnly = MakeButton("💾  Guardar Todo", AccentCyan, Color.Black, 155, 44);
-            btnSaveOnly.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
-            btnSaveOnly.Location = new Point(292, 12);
+            btnSaveOnly = new PremiumButton
+            {
+                Text = "Guardar Config",
+                Location = new Point(267, 15),
+                Size = new Size(150, 44),
+                Bg1 = Color.FromArgb(24, 38, 66),
+                Bg2 = Color.FromArgb(16, 26, 46),
+                BorderCol = AccentCyan,
+                HoverBorder = Color.White,
+                ForeColor = AccentCyan,
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
+            };
             btnSaveOnly.Click += (s, e) => SaveAndLaunch(false);
 
-            btnTrainer = MakeButton("🎮  Mod Menu (ViceTrainer)", CardBg, AccentGold, 200, 44);
-            btnTrainer.Location = new Point(459, 12);
+            btnTrainer = new PremiumButton
+            {
+                Text = "ViceTrainer Mod Menu",
+                Location = new Point(429, 15),
+                Size = new Size(185, 44),
+                Bg1 = Color.FromArgb(46, 22, 58),
+                Bg2 = Color.FromArgb(24, 20, 44),
+                BorderCol = AccentMagenta,
+                HoverBorder = Color.White,
+                ForeColor = Color.FromArgb(255, 148, 204),
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
+            };
             btnTrainer.Click += (s, e) => LaunchTrainer();
 
-            var btnFolder = MakeButton("📂  Carpeta Juego", CardBg, TextWhite, 145, 44);
-            btnFolder.Location = new Point(671, 12);
+            var btnFolder = new PremiumButton
+            {
+                Text = "Carpeta Juego",
+                Location = new Point(626, 15),
+                Size = new Size(140, 44),
+                Bg1 = Color.FromArgb(24, 34, 56),
+                Bg2 = Color.FromArgb(16, 23, 38),
+                BorderCol = CardBorder,
+                HoverBorder = AccentCyan,
+                ForeColor = TextWhite,
+                Font = new Font("Segoe UI", 9.2f, FontStyle.Bold)
+            };
             btnFolder.Click += (s, e) => { if (Directory.Exists(baseDir)) Process.Start("explorer.exe", baseDir); };
 
             lblStatus = new Label
@@ -609,27 +707,28 @@ namespace LowVramLauncher
             StyleTabButton(tabBtnPaths, idx == 2);
         }
 
-        private Button MakeTabButton(string text, int x, bool active)
+        private PremiumButton MakeTabButton(string text, int x, int w, bool active)
         {
-            var b = new Button
+            var b = new PremiumButton
             {
                 Text = text,
                 Location = new Point(x, 22),
-                Size = new Size(140, 36),
-                FlatStyle = FlatStyle.Flat,
-                Cursor = Cursors.Hand,
+                Size = new Size(w, 36),
+                Radius = 8,
                 Font = new Font("Segoe UI", 9f, FontStyle.Bold)
             };
-            b.FlatAppearance.BorderSize = 1;
             StyleTabButton(b, active);
             return b;
         }
 
-        private void StyleTabButton(Button b, bool active)
+        private void StyleTabButton(PremiumButton b, bool active)
         {
-            b.BackColor = active ? CardBg : BgDark;
+            b.IsActive = active;
+            b.Bg1 = active ? Color.FromArgb(28, 44, 74) : Color.FromArgb(14, 20, 34);
+            b.Bg2 = active ? Color.FromArgb(18, 28, 50) : Color.FromArgb(10, 15, 26);
             b.ForeColor = active ? AccentCyan : TextDim;
-            b.FlatAppearance.BorderColor = active ? AccentCyan : CardBorder;
+            b.BorderCol = active ? AccentCyan : CardBorder;
+            b.Invalidate();
         }
 
         private void AddSectionHeader(Panel p, string title, Color c, ref int y)
@@ -721,14 +820,18 @@ namespace LowVramLauncher
             return v;
         }
 
-        private Button MakeButton(string text, Color bg, Color fg, int w, int h)
+        private PremiumButton MakeButton(string text, Color bg, Color fg, int w, int h)
         {
-            var b = new Button { Text = text, BackColor = bg, ForeColor = fg, Size = new Size(w, h), FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand };
-            b.FlatAppearance.BorderSize = 1;
-            b.FlatAppearance.BorderColor = Color.FromArgb(Math.Min(255, bg.R + 28), Math.Min(255, bg.G + 28), Math.Min(255, bg.B + 28));
-            b.MouseEnter += (s, e) => b.FlatAppearance.BorderColor = AccentCyan;
-            b.MouseLeave += (s, e) => b.FlatAppearance.BorderColor = Color.FromArgb(Math.Min(255, bg.R + 28), Math.Min(255, bg.G + 28), Math.Min(255, bg.B + 28));
-            return b;
+            return new PremiumButton
+            {
+                Text = text,
+                Bg1 = bg,
+                Bg2 = ControlPaint.Dark(bg, 0.15f),
+                ForeColor = fg,
+                Size = new Size(w, h),
+                BorderCol = CardBorder,
+                HoverBorder = AccentCyan
+            };
         }
 
         private void ApplyModePresetToUi()
