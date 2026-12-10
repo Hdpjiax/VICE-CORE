@@ -50,6 +50,7 @@ pub const CMD_REGISTER_PERSONAL_VEH: u32 = 29;
 pub const CMD_SUMMON_PERSONAL_VEH: u32 = 30;
 pub const CMD_APPLY_TUNE_PRESET: u32 = 31;
 pub const CMD_VEH_SUPER_NITRO: u32 = 32;
+pub const CMD_BECOME_NEAREST_NPC: u32 = 33;
 
 #[repr(C)]
 pub struct IpcBlock {

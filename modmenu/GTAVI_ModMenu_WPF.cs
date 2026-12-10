@@ -62,6 +62,7 @@ namespace GTAVIViceTrainer
         public const uint SUMMON_PERSONAL_VEH = 30;
         public const uint APPLY_TUNE_PRESET = 31;
         public const uint VEH_SUPER_NITRO = 32;
+        public const uint BECOME_NEAREST_NPC = 33;
     }
 
     [StructLayout(LayoutKind.Sequential, Pack = 1)]
@@ -759,6 +760,7 @@ namespace GTAVIViceTrainer
                             new TrainerItem { Label = "Transformar en Mandy (Guardar)", Desc = "Aplica skin Mandy y lo guarda.", Kind = MenuItemKind.Action, OnActivate = () => { SendCmd(Cmd.SWAP_CHARACTER, argU32: 2); ShowToast("Skin: Mandy"); } },
                             new TrainerItem { Label = "Transformar en Lucia (Guardar)", Desc = "Aplica skin Lucia y lo guarda.", Kind = MenuItemKind.Action, OnActivate = () => { SendCmd(Cmd.SWAP_CHARACTER, argU32: 1); ShowToast("Skin: Lucia"); } },
                             new TrainerItem { Label = "Transformar en Jason (Guardar)", Desc = "Aplica skin Jason y lo guarda.", Kind = MenuItemKind.Action, OnActivate = () => { SendCmd(Cmd.SWAP_CHARACTER, argU32: 0); ShowToast("Skin: Jason"); } },
+                            new TrainerItem { Label = "Jugar como NPC Cercano", Desc = "Toma el modelo y apariencia del peatón más cercano.", Kind = MenuItemKind.Action, OnActivate = () => { SendCmd(Cmd.BECOME_NEAREST_NPC); ShowToast("Cambiando a NPC cercano..."); } },
                             new TrainerItem { Label = "Restaurar Personaje Original", Desc = "Quita el skin guardado.", Kind = MenuItemKind.Action, OnActivate = () => { SendCmd(Cmd.SWAP_CHARACTER, argU32: 3); ShowToast("Skin restaurado"); } },
                             new TrainerItem { Label = "Modo Dios (Invencible)", Desc = "Evita cualquier daño al jugador.", Kind = MenuItemKind.Toggle, GetBool = () => _godMode, SetBool = v => { _godMode = v; PushToggles(); } },
                             new TrainerItem { Label = "Armadura Infinita", Desc = "Mantiene el chaleco antibalas siempre al máximo.", Kind = MenuItemKind.Toggle, GetBool = () => _infArmor, SetBool = v => { _infArmor = v; PushToggles(); } },
@@ -992,10 +994,10 @@ namespace GTAVIViceTrainer
         private static string ClassifyVehicle(string name)
         {
             string s = name.ToLowerInvariant();
-            if (s.Contains("police") || s.Contains("sheriff") || s.Contains("fib") || s.Contains("ambulance") || s.Contains("fire") || s.Contains("riot") || s.Contains("patrol") || s.Contains("swat") || s.Contains("cop") || s.Contains("park") || s.Contains("guard")) return "Emergencia / Policía";
-            if (s.Contains("heli") || s.Contains("mav") || s.Contains("buzzard") || s.Contains("frogger") || s.Contains("hydra") || s.Contains("lazer") || s.Contains("jet") || s.Contains("plane") || s.Contains("shamal") || s.Contains("luxor") || s.Contains("dodo") || s.Contains("cuban") || s.Contains("mammatus") || s.Contains("titan") || s.Contains("cargobob") || s.Contains("annihilator") || s.Contains("seabreeze") || s.Contains("valkyrie") || s.Contains("besra") || s.Contains("vestra")) return "Aéreos";
-            if (s.Contains("boat") || s.Contains("jetmax") || s.Contains("speeder") || s.Contains("marquis") || s.Contains("dinghy") || s.Contains("seashark") || s.Contains("tropic") || s.Contains("squalo") || s.Contains("suntrap") || s.Contains("toro") || s.Contains("longfin") || s.Contains("tug") || s.Contains("sub") || s.Contains("kraken")) return "Barcos";
-            if (s.Contains("bati") || s.Contains("akuma") || s.Contains("sanchez") || s.Contains("pcj") || s.Contains("hakuchou") || s.Contains("faggio") || s.Contains("ruffian") || s.Contains("vader") || s.Contains("hexer") || s.Contains("daemon") || s.Contains("bagger") || s.Contains("nemesis") || s.Contains("double") || s.Contains("bmx") || s.Contains("endurex") || s.Contains("scorcher") || s.Contains("tri") || s.Contains("cruiser") || s.Contains("bike") || s.Contains("moto") || s.Contains("quad") || s.Contains("blazer")) return "Motos / Bicis";
+            if (s.Contains("police") || s.Contains("policía") || s.Contains("patrulla") || s.Contains("sheriff") || s.Contains("fib") || s.Contains("ambulance") || s.Contains("ambulancia") || s.Contains("fire") || s.Contains("bomber") || s.Contains("riot") || s.Contains("patrol") || s.Contains("swat") || s.Contains("guard")) return "Emergencia / Policía";
+            if (s.Contains("heli") || s.Contains("mav") || s.Contains("buzzard") || s.Contains("frogger") || s.Contains("hydra") || s.Contains("lazer") || s.Contains("jet") || s.Contains("plane") || s.Contains("avión") || s.Contains("avion") || s.Contains("shamal") || s.Contains("luxor") || s.Contains("dodo") || s.Contains("cuban") || s.Contains("mammatus") || s.Contains("titan") || s.Contains("cargobob") || s.Contains("annihilator") || s.Contains("seabreeze") || s.Contains("valkyrie") || s.Contains("besra") || s.Contains("vestra")) return "Aéreos";
+            if (s.Contains("boat") || s.Contains("lancha") || s.Contains("barco") || s.Contains("yate") || s.Contains("jetmax") || s.Contains("speeder") || s.Contains("marquis") || s.Contains("dinghy") || s.Contains("seashark") || s.Contains("tropic") || s.Contains("squalo") || s.Contains("suntrap") || s.Contains("toro") || s.Contains("longfin") || s.Contains("tug") || s.Contains("sub") || s.Contains("kraken")) return "Barcos";
+            if (s.Contains("bati") || s.Contains("akuma") || s.Contains("sanchez") || s.Contains("pcj") || s.Contains("hakuchou") || s.Contains("faggio") || s.Contains("ruffian") || s.Contains("vader") || s.Contains("hexer") || s.Contains("daemon") || s.Contains("bagger") || s.Contains("nemesis") || s.Contains("double") || s.Contains("bmx") || s.Contains("endurex") || s.Contains("aerobike") || s.Contains("scorcher") || s.Contains("tri") || s.Contains("cruiser") || s.Contains("bike") || s.Contains("moto") || s.Contains("quad") || s.Contains("blazer")) return "Motos / Bicis";
             if (s.Contains("adder") || s.Contains("zentorno") || s.Contains("cheetah") || s.Contains("infernus") || s.Contains("turismo") || s.Contains("entity") || s.Contains("t20") || s.Contains("osiris") || s.Contains("reaper") || s.Contains("nero") || s.Contains("tempesta") || s.Contains("vagner") || s.Contains("xa21") || s.Contains("krieger") || s.Contains("emerus") || s.Contains("deveste") || s.Contains("fmj") || s.Contains("itali") || s.Contains("vacca") || s.Contains("voltic") || s.Contains("banshee 900")) return "Super / Hyper";
             if (s.Contains("comet") || s.Contains("coquette") || s.Contains("banshee") || s.Contains("carbonizzare") || s.Contains("elegy") || s.Contains("feltzer") || s.Contains("jester") || s.Contains("massacro") || s.Contains("sultan") || s.Contains("kuruma") || s.Contains("9f") || s.Contains("alpha") || s.Contains("buffalo") || s.Contains("fusilade") || s.Contains("futo") || s.Contains("penumbra") || s.Contains("rapid") || s.Contains("schwartzer") || s.Contains("surano") || s.Contains("pariah") || s.Contains("neo") || s.Contains("vectre")) return "Deportivos";
             if (s.Contains("stinger") || s.Contains("monroe") || s.Contains("z-type") || s.Contains("coquette classic") || s.Contains("casco") || s.Contains("mamba") || s.Contains("peyote") || s.Contains("tornado") || s.Contains("manana") || s.Contains("btype") || s.Contains("pigalle") || s.Contains("glendale") || s.Contains("monza") || s.Contains("cheetah classic") || s.Contains("infernus classic") || s.Contains("turismo classic")) return "Clásicos";
@@ -1825,7 +1827,20 @@ namespace GTAVIViceTrainer
                     ulong h;
                     if (ulong.TryParse(p[0].Trim(), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out h))
                     {
-                        string name = p[1].Trim();
+                        string name;
+                        if (is64 && p.Length >= 3)
+                        {
+                            string make = p[1].Trim();
+                            string model = p[2].Trim();
+                            if (!string.IsNullOrEmpty(make) && !string.IsNullOrEmpty(model) && !model.StartsWith(make, StringComparison.OrdinalIgnoreCase))
+                                name = make + " " + model;
+                            else
+                                name = !string.IsNullOrEmpty(model) ? model : make;
+                        }
+                        else
+                        {
+                            name = p[1].Trim();
+                        }
                         if (string.IsNullOrWhiteSpace(name))
                             name = (is64 ? "Vehículo #" : "Arma #") + h.ToString("X8");
                         res.Add(new CatalogItem { Hash = h, Name = name });

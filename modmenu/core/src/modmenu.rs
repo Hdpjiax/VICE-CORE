@@ -130,6 +130,7 @@ enum Action {
     ToggleEngine,
     GiveWeapon(u32, String),
     SwapCharacter(Option<(u64, String)>),
+    BecomeNearestNpc,
     LoadVehicleCatalog,
     LoadWeaponCatalog,
     ScanOutfit,
@@ -1952,6 +1953,36 @@ pub unsafe fn on_game_tick(base: usize) {
                         );
                     }
                 }
+                Action::BecomeNearestNpc => {
+                    if unsafe { engine::ped_vehicle(base, ped) }.is_some() {
+                        toast_update = Some("Bajate del vehiculo primero!".to_owned());
+                    } else if let Some(npc) = unsafe { engine::nearest_other_ped(base, ped, 35.0) }
+                        && let Some(npc_hash) = unsafe { engine::entity_model_hash(npc) }
+                        && let Some((model_id, _)) = unsafe { engine::lookup_model(base, npc_hash) }
+                    {
+                        let npc_outfit = unsafe { engine::outfit_capture_items(base, npc) };
+                        let req_word = if unsafe { engine::model_loaded(base, model_id) } {
+                            0
+                        } else {
+                            unsafe { engine::request_model(base, model_id) }
+                        };
+                        if let Ok(mut g_st) = STATE.try_lock()
+                            && let Some(s) = g_st.as_mut()
+                        {
+                            s.pending_swap = Some(PendingPedSwap::LoadingModel {
+                                model_id,
+                                hash: npc_hash,
+                                req_word,
+                                name: format!("NPC {npc_hash:#010x}"),
+                                donor_outfit: npc_outfit,
+                                save_skin: false,
+                                started: Instant::now(),
+                            });
+                        }
+                    } else {
+                        toast_update = Some("No hay NPC cercano compatible".to_owned());
+                    }
+                }
                 Action::SwapCharacter(target) => {
                     if unsafe { engine::ped_vehicle(base, ped) }.is_some() {
                         toast_update = Some("Bajate del vehiculo para cambiar personaje!".to_owned());
@@ -3345,6 +3376,7 @@ fn poll_ipc(s: &mut ModMenuState, base: usize) {
             )),
             ipc::CMD_APPLY_TUNE_PRESET => s.queue.push(Action::ApplyTunePreset(blk.arg_u32, blk.arg_u32_b)),
             ipc::CMD_VEH_SUPER_NITRO => s.queue.push(Action::VehSuperNitro(blk.arg_f32[0])),
+            ipc::CMD_BECOME_NEAREST_NPC => s.queue.push(Action::BecomeNearestNpc),
             _ => {}
         }
     }
