@@ -30,7 +30,7 @@ static INITIALIZED: AtomicBool = AtomicBool::new(false);
 static TICK_ORIG: AtomicUsize = AtomicUsize::new(0);
 static GAME_BASE: AtomicUsize = AtomicUsize::new(0);
 
-fn log_line(msg: &str) {
+pub(crate) fn log_line(msg: &str) {
     let dir = modmenu::portable_data_dir();
     let _ = std::fs::create_dir_all(&dir);
     let path = dir.join("modcore.log");

@@ -2563,8 +2563,10 @@ pub unsafe fn on_game_tick(base: usize) {
                         let [right, _, _] = engine::basis_from_heading(h);
                         let side = Vec3::new(pos.x + right.x * 1.2, pos.y + right.y * 1.2, pos.z);
                         let new_ped = unsafe { engine::create_ped(base, model_id, side, h) };
+                        crate::log_line(&format!(
+                            "[Swap] create_ped({name}, model_id={model_id:#x}) -> {new_ped:#x}"
+                        ));
                         if engine::plausible(new_ped) {
-                            let _ = unsafe { engine::add_entity_to_world_and_wake(base, new_ped) };
                             let new_slot =
                                 unsafe { engine::pool_slot_of(base, g::PED_POOL, new_ped) }
                                     .unwrap_or(0);
@@ -2646,6 +2648,11 @@ pub unsafe fn on_game_tick(base: usize) {
                         }
                     } else {
                         let existing_items = unsafe { engine::outfit_capture_items(base, new_ped) };
+                        crate::log_line(&format!(
+                            "[Swap] SettlingAppearance({name}) existing_items={}, donor_outfit={}",
+                            existing_items.len(),
+                            donor_outfit.len()
+                        ));
                         if existing_items.is_empty() && !donor_outfit.is_empty() {
                             if let Some(outfit_handle) =
                                 unsafe { engine::outfit_start_apply(base, &donor_outfit) }
@@ -2720,11 +2727,14 @@ pub unsafe fn on_game_tick(base: usize) {
         if let Some((new_ped, new_slot, hash, req_word, name, save_skin)) = finalize_swap {
             let pos = unsafe { engine::position(ped) };
             let h = unsafe { engine::heading(ped) };
-            if unsafe { engine::change_player_ped(base, new_ped) } {
+            let swapped = unsafe { engine::change_player_ped(base, new_ped) };
+            crate::log_line(&format!(
+                "[Swap] change_player_ped({name}, {new_ped:#x}) -> {swapped}"
+            ));
+            if swapped {
                 unsafe {
                     engine::set_ped_position(new_ped, pos, true);
                     engine::set_ped_heading(new_ped, h);
-                    let _ = engine::add_entity_to_world_and_wake(base, new_ped);
                     engine::set_can_ragdoll(base, new_ped, !no_ragdoll);
                     engine::delete_ped(base, ped);
                 }

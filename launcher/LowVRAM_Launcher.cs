@@ -307,7 +307,7 @@ namespace LowVramLauncher
             gameDirFile = Path.Combine(baseDir, "game-dir.txt");
             trainerPathFile = Path.Combine(baseDir, "trainer-path.txt");
 
-            Text = "LowVRAM GTA VI  //  Launcher Universal Portable";
+            Text = "VICE CORE  //  GTA VI Launcher";
             Size = new Size(1060, 720);
             MinimumSize = new Size(1000, 680);
             StartPosition = FormStartPosition.CenterScreen;
@@ -353,7 +353,7 @@ namespace LowVramLauncher
 
             var lblTitle = new Label
             {
-                Text = "LOW-VRAM GTA VI  //  EDITION PORTABLE",
+                Text = "VICE CORE  //  GTA VI LAUNCHER",
                 Font = new Font("Segoe UI", 16f, FontStyle.Bold),
                 ForeColor = AccentCyan,
                 BackColor = Color.Transparent,
@@ -362,7 +362,7 @@ namespace LowVramLauncher
             };
             var lblSub = new Label
             {
-                Text = "Motor DX12 GPU_UPLOAD · Perfiles 6 / 8 / 12 GB VRAM · Selector de Rutas Multi-PC · Telemetría en Vivo",
+                Text = "Motor DX12 GPU_UPLOAD · Perfiles 6 / 8 / 12 GB VRAM · Rutas Multi-PC · Telemetría",
                 Font = new Font("Segoe UI", 9.2f),
                 ForeColor = TextDim,
                 BackColor = Color.Transparent,
