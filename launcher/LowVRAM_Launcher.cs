@@ -245,7 +245,7 @@ namespace LowVramLauncher
             y += 6;
             AddSectionHeader(p, "OPCIONES RÁPIDAS", AccentCyan, ref y);
             chkSkipIntro = AddCheck(p, "Saltar video de intro (-skipToIIS)", true, ref y);
-            chkSeriesS = AddCheck(p, "Perfil Xbox Series S (Menor uso de VRAM y shaders)", true, ref y);
+            chkSeriesS = AddCheck(p, "Perfil Xbox Series S (Solo para 6 GB VRAM)", false, ref y);
             chkPanelShown = AddCheck(p, "Mostrar overlay F9 al iniciar (FPS / VRAM / RAM)", true, ref y);
             chkRtHost = AddCheck(p, "Ray Tracing Host activo (Requerido para iluminación normal)", true, ref y);
         }
@@ -468,10 +468,10 @@ namespace LowVramLauncher
                 SelectStartsWith(cbScale, "0.6667");
                 SelectStartsWith(cbSharp, "0.0");
                 SelectStartsWith(cbFg, "off");
-                SelectStartsWith(cbGi, "low");
+                SelectStartsWith(cbGi, "medium");
                 SelectStartsWith(cbShadows, "medium");
-                SelectStartsWith(cbLighting, "low");
-                SelectStartsWith(cbReflect, "low");
+                SelectStartsWith(cbLighting, "medium");
+                SelectStartsWith(cbReflect, "medium");
                 SelectStartsWith(cbVolum, "low");
                 SelectStartsWith(cbWater, "low");
                 SelectStartsWith(cbTexDetail, "1 level down");
@@ -486,10 +486,10 @@ namespace LowVramLauncher
                 SelectStartsWith(cbScale, "0.6667");
                 SelectStartsWith(cbSharp, "0.0");
                 SelectStartsWith(cbFg, "off");
-                SelectStartsWith(cbGi, "low");
+                SelectStartsWith(cbGi, "medium");
                 SelectStartsWith(cbShadows, "medium");
-                SelectStartsWith(cbLighting, "low");
-                SelectStartsWith(cbReflect, "low");
+                SelectStartsWith(cbLighting, "medium");
+                SelectStartsWith(cbReflect, "medium");
                 SelectStartsWith(cbVolum, "low");
                 SelectStartsWith(cbWater, "low");
                 SelectStartsWith(cbTexDetail, "full");
@@ -648,6 +648,8 @@ namespace LowVramLauncher
                 if (m.ContainsKey("panel_shown")) chkPanelShown.Checked = m["panel_shown"] != "0";
                 if (m.ContainsKey("rt_host")) chkRtHost.Checked = m["rt_host"] != "0";
                 if (m.ContainsKey("card_budget")) SelectStartsWith(cbCardBudget, m["card_budget"]);
+                if (m.ContainsKey("series_s")) chkSeriesS.Checked = m["series_s"] == "1";
+                else chkSeriesS.Checked = false;
             }
         }
 
@@ -702,13 +704,14 @@ namespace LowVramLauncher
                 settings["transfer_queues_enabled"] = "on";
                 settings["global_illumination_quality"] = FirstToken(cbGi.SelectedItem.ToString());
                 settings["directional_shadow_quality"] = FirstToken(cbShadows.SelectedItem.ToString());
-                settings["local_shadow_quality"] = FirstToken(cbLighting.SelectedItem.ToString());
+                settings["local_shadow_quality"] = "medium";
                 settings["lighting_quality"] = FirstToken(cbLighting.SelectedItem.ToString());
                 settings["reflection_quality"] = FirstToken(cbReflect.SelectedItem.ToString());
                 settings["volumetrics_quality"] = FirstToken(cbVolum.SelectedItem.ToString());
                 settings["water_quality"] = FirstToken(cbWater.SelectedItem.ToString());
-                settings["rt_directional_shadows"] = "low";
-                settings["rt_local_shadows"] = "low";
+                settings["bvh_quality"] = "medium";
+                settings["rt_directional_shadows"] = "medium";
+                settings["rt_local_shadows"] = "medium";
                 settings["rt_lod_light_shadows"] = "off";
                 settings["rt_dynamic_shadows"] = chkRtDyn.Checked ? "on" : "off";
                 settings["texture_detail"] = cbTexDetail.SelectedItem.ToString().Split('(')[0].Trim();
@@ -730,7 +733,8 @@ namespace LowVramLauncher
                 menuIni["keyboard_driving"] = chkKbDriving.Checked ? "1" : "0";
                 menuIni["stream_budget"] = streamMb;
                 menuIni["card_budget"] = string.IsNullOrEmpty(cardBudget) ? "auto" : cardBudget;
-                menuIni["lod_scale"] = mode == "6g" ? "0.75" : (mode == "8g" ? "0.85" : "1.0");
+                menuIni["lod_scale"] = "1.0";
+                menuIni["series_s"] = chkSeriesS.Checked ? "1" : "0";
                 WriteIni(menuIniPath, menuIni);
 
                 var ctrlIni = File.Exists(controlsIniPath) ? ParseIni(controlsIniPath) : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -810,7 +814,7 @@ namespace LowVramLauncher
             runPsi.EnvironmentVariables["LARP_PANEL_SHOWN"] = chkPanelShown.Checked ? "1" : "0";
             runPsi.EnvironmentVariables["LARP_KEEP_GAME_TAA"] = "1";
             runPsi.EnvironmentVariables["LARP_ANTILAG2"] = "0";
-            runPsi.EnvironmentVariables["LARP_FG_HUDLESS"] = "1";
+            runPsi.EnvironmentVariables["LARP_FG_HUDLESS"] = "0";
             runPsi.EnvironmentVariables["LARP_FSR_FG_PROXY"] = "1";
             runPsi.EnvironmentVariables["LARP_HOST_RAM_FLOOR_MB"] = "1024";
             runPsi.EnvironmentVariables["LARP_DS_TRIGGERS"] = "1";
