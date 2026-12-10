@@ -1,4 +1,19 @@
-# LarpCity (`larp`)
+# VICE CORE (`VICE-CORE`) — Low-VRAM DX12 Engine + Launcher + Universal Mod Menu
+
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
+
+Fork open-source (GPL-3.0) basado en **LarpCity** y **larp-amd**, optimizado para GPUs de **6 GB / 8 GB / 12 GB VRAM**, acompañado de su launcher nativo **`ViceCore.exe`** y el Mod Menu universal **`ViceTrainer.exe`** (`GTAVI_ModCore.dll`).
+
+### Componentes incluidos en este repositorio
+- **`crates/`**: Motor DX12 con heaps `16 MiB` (`texheap.rs`), márgenes Low-VRAM (`cardmem.rs`), barreras FR (`dlssfg.rs`), proxy `LARP_FSR_FG_PROXY=1` (`fsrfg.rs`), limpieza de descriptores (`descriptor/host.rs`, `descriptor/stage.rs`) y telemetría en vivo (`[TELEMETRY]` en `play.log`).
+- **`launcher/`**: **`ViceCore.exe`** ([LowVRAM_Launcher.cs](launcher/LowVRAM_Launcher.cs) + [LowVRAM_Launcher.ico](launcher/LowVRAM_Launcher.ico)) con controles oscuros personalizados (`PremiumSelect`, `PremiumButton`, `NeonToggle`, barras `NeonBar` de GPU/VRAM/RAM), perfiles `6g` / `8g` / `high` y autodetección portable multi-PC. Compilar con `launcher\build_vicecore.cmd`.
+- **`modmenu/`**: **`ViceTrainer.exe`** ([GTAVI_ModMenu_WPF.cs](modmenu/GTAVI_ModMenu_WPF.cs), [ViceTrainer_Setup.cs](modmenu/ViceTrainer_Setup.cs)) + núcleo Rust **`GTAVI_ModCore.dll`** (`modmenu/core/`) con skinchange (`Mandy` / `Lucia` / `Jason`), catálogo de vehículos y armas por categorías, taller móvil, garaje personal y hotkeys globales configurables (`hotkeys.ini`). Compilar con `modmenu\build_vicetrainer.cmd`.
+
+> **Este repositorio no contiene archivos, código ni assets del juego.** Necesitas tu propia copia legal del juego.
+
+---
+
+# LarpCity (`larp`) (Upstream Base)
 
 [![CI](https://github.com/larpcity/larp/actions/workflows/ci.yml/badge.svg)](https://github.com/larpcity/larp/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/larpcity/larp?label=latest%20stable)](https://github.com/larpcity/larp/releases/latest)
