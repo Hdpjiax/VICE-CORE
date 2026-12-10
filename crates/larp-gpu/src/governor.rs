@@ -20,6 +20,13 @@ pub fn level() -> u8 {
 /// Updates the governor from the latest observed frame time (in ms) and
 /// target frame time (e.g. `33.3` for 30 FPS, `16.6` for 60 FPS).
 pub fn observe_frametime(frametime_ms: f32, target_ms: f32) {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let enabled = *ENABLED.get_or_init(|| {
+        !std::env::var("LARP_GOVERNOR").is_ok_and(|v| matches!(v.trim(), "0" | "off" | "false"))
+    });
+    if !enabled {
+        return;
+    }
     let pressure_high = crate::pressure::level() >= crate::pressure::Level::High;
     let cur = LEVEL.load(Relaxed);
 

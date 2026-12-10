@@ -56,7 +56,7 @@ namespace LowVramLauncher
         private PremiumSelect cbGi, cbShadows, cbLighting, cbReflect, cbVolum, cbWater, cbTexDetail;
         private PremiumSelect cbTaa, cbAsync, cbFpsCap, cbStreamBudget, cbCardBudget;
         private PremiumSelect cbDisplayMode, cbPrompts, cbControlsMode, cbLang;
-        private CheckBox chkKbDriving, chkInvertY, chkSkipIntro, chkSeriesS, chkPanelShown, chkRtDyn, chkRtHost;
+        private CheckBox chkKbDriving, chkInvertY, chkSkipIntro, chkSeriesS, chkPanelShown, chkRtDyn, chkRtHost, chkGovernor;
 
         // Portable Paths controls
         private TextBox txtGameDir, txtTrainerPath;
@@ -583,6 +583,12 @@ namespace LowVramLauncher
             chkSeriesS = AddCheck(p, "Perfil Xbox Series S (Solo para 6 GB VRAM)", false, ref y);
             chkPanelShown = AddCheck(p, "Mostrar overlay F9 al iniciar (FPS / VRAM / RAM)", true, ref y);
             chkRtHost = AddCheck(p, "Ray Tracing Host activo (Requerido para iluminación normal)", true, ref y);
+            chkGovernor = AddCheck(p, "Auto-Optimización Dinámica (Governor FPS/VRAM)", true, ref y);
+            var btnOptimal = MakeButton("⚡ Aplicar Preset Óptimo", CardBg, AccentGold, 220, 34);
+            btnOptimal.Location = new Point(22, y + 6);
+            btnOptimal.Click += (s, e) => { ApplyModePresetToUi(); SaveAndLaunch(false); lblStatus.Text = "Preset óptimo aplicado!"; };
+            p.Controls.Add(btnOptimal);
+            y += 46;
         }
 
         private void BuildGraphicsPage(Panel p)
@@ -1009,6 +1015,7 @@ namespace LowVramLauncher
                     if (m.ContainsKey("controls")) SelectStartsWith(cbControlsMode, m["controls"]);
                     if (m.ContainsKey("panel_shown")) chkPanelShown.Checked = m["panel_shown"] != "0";
                     if (m.ContainsKey("rt_host")) chkRtHost.Checked = m["rt_host"] != "0";
+                    if (m.ContainsKey("governor")) chkGovernor.Checked = m["governor"] != "0";
                     if (m.ContainsKey("card_budget")) SelectStartsWith(cbCardBudget, m["card_budget"]);
                     if (m.ContainsKey("stream_budget")) SelectStartsWith(cbStreamBudget, m["stream_budget"]);
                     if (m.ContainsKey("upscaler_scale")) SelectStartsWith(cbScale, m["upscaler_scale"]);
@@ -1103,7 +1110,7 @@ namespace LowVramLauncher
                 settings["small_cull_threshold"] = mode == "6g" ? "2" : (mode == "8g" ? "1.5" : "1");
                 settings["grass_lod"] = mode == "6g" ? "0.5" : (mode == "8g" ? "0.75" : "1");
                 settings["rt_directional_shadows"] = "low";
-                settings["rt_dynamic_shadows"] = "off";
+                settings["rt_dynamic_shadows"] = "on";
                 settings["rt_lod_light_shadows"] = "off";
                 settings["bvh_quality"] = "low";
                 settings["async_compute_enabled"] = FirstToken(cbAsync.SelectedItem.ToString());
@@ -1123,6 +1130,11 @@ namespace LowVramLauncher
                 settings["texture_detail"] = cbTexDetail.SelectedItem.ToString().Split('(')[0].Trim();
                 settings["taa"] = FirstToken(cbTaa.SelectedItem.ToString());
                 settings["motion_blur"] = "off";
+                settings["taa"] = "0";
+                settings["tree_tessellation_enabled"] = "off";
+                settings["water_tessellation_quality"] = "low";
+                settings["shadow_grass_shadows"] = "low";
+                settings["volumetrics_quality"] = "low";
                 WriteIni(settingsIniPath, settings);
 
                 File.WriteAllText(optionsIniPath, string.Format(
@@ -1132,6 +1144,7 @@ namespace LowVramLauncher
                 var menuIni = File.Exists(menuIniPath) ? ParseIni(menuIniPath) : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 menuIni["profile"] = profile;
                 menuIni["rt_host"] = chkRtHost.Checked ? "1" : "0";
+                menuIni["governor"] = chkGovernor != null && chkGovernor.Checked ? "1" : "0";
                 menuIni["low_vram"] = mode;
                 menuIni["display_mode"] = dispMode;
                 menuIni["prompts"] = prompts;
@@ -1213,6 +1226,7 @@ namespace LowVramLauncher
             runPsi.EnvironmentVariables["LARP_FRAME_GENERATOR"] = fgGen;
             runPsi.EnvironmentVariables["LARP_DISPLAY_MODE"] = dispMode;
             runPsi.EnvironmentVariables["LARP_RT"] = chkRtHost.Checked ? "1" : "0";
+            runPsi.EnvironmentVariables["LARP_GOVERNOR"] = (chkGovernor == null || chkGovernor.Checked) ? "1" : "0";
             runPsi.EnvironmentVariables["LARP_VRS"] = "off";
             runPsi.EnvironmentVariables["LARP_LOW_VRAM"] = mode;
             runPsi.EnvironmentVariables["LARP_TEXHEAP_MB"] = mode == "6g" ? "16" : (mode == "8g" ? "24" : "32");
@@ -1220,7 +1234,7 @@ namespace LowVramLauncher
             runPsi.EnvironmentVariables["LARP_PROMPTS"] = prompts;
             runPsi.EnvironmentVariables["LARP_CONTROLS"] = ctrlMode;
             runPsi.EnvironmentVariables["LARP_PANEL_SHOWN"] = chkPanelShown.Checked ? "1" : "0";
-            runPsi.EnvironmentVariables["LARP_KEEP_GAME_TAA"] = "1";
+            runPsi.EnvironmentVariables["LARP_KEEP_GAME_TAA"] = "0";
             runPsi.EnvironmentVariables["LARP_ANTILAG2"] = "0";
             runPsi.EnvironmentVariables["LARP_FG_HUDLESS"] = "0";
             runPsi.EnvironmentVariables["LARP_FSR_FG_PROXY"] = "1";
