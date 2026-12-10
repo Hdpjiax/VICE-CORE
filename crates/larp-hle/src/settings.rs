@@ -1142,8 +1142,48 @@ pub unsafe fn updating(manager: usize) {
 /// # Safety
 /// `manager` must be the title's settings manager, at the entry of its
 /// update's condition.
+/// Applies `When::Now` culling/SSRO/streaming hints when `larp_gpu::governor::level()` changes.
+unsafe fn governor_apply(manager: usize) {
+    static LAST_LEVEL: AtomicU8 = AtomicU8::new(0);
+    let level = larp_gpu::governor::level();
+    if LAST_LEVEL.load(Ordering::Relaxed) == level {
+        return;
+    }
+    let guard = state();
+    let Some(s) = guard.as_ref() else { return };
+    let Some(m) = s.manager else { return };
+    let busy = unsafe {
+        ((manager + m.pending_flag_at) as *const u8).read() != 0
+            || ((manager + m.restart_flag_at) as *const u8).read() != 0
+    };
+    if busy {
+        return;
+    }
+    LAST_LEVEL.store(level, Ordering::Relaxed);
+    let mut copy = vec![0u128; BLOCK_SIZE.div_ceil(16)];
+    let block = copy.as_mut_ptr().cast::<u8>();
+    unsafe {
+        std::ptr::copy_nonoverlapping((manager + m.current_at) as *const u8, block, BLOCK_SIZE);
+        let (cull, grass, ssro, upgrades) = match level {
+            1 => (1.5, 0.75, 1.0, 5.0),
+            2 => (2.0, 0.50, 1.0, 2.0),
+            3.. => (3.0, 0.25, 1.0, 1.0),
+            _ => (1.0, 1.00, 2.0, 10.0),
+        };
+        put(block, Target::Field { at: 0x55c, kind: Kind::F32 }, cull);
+        put(block, Target::Field { at: 0x518, kind: Kind::F32 }, grass);
+        put(block, Target::Field { at: 0x5b8, kind: Kind::I32 }, ssro);
+        put(block, Target::Field { at: 0x560, kind: Kind::I32 }, upgrades);
+        let vtable = *(manager as *const usize);
+        let set: extern "system" fn(usize, usize) -> u8 =
+            std::mem::transmute(*((vtable + m.set_slot) as *const usize));
+        set(manager, block as usize);
+    }
+}
+
 pub unsafe fn asking(manager: usize) {
     lod_scale_once();
+    unsafe { governor_apply(manager) };
     #[cfg(feature = "diagnostics")]
     count::asked();
     if !QUEUED.load(Ordering::Acquire) {

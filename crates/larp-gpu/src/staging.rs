@@ -41,7 +41,10 @@ fn idle_ms() -> u64 {
         Some("6g" | "6gb" | "6") => 2_500,
         _ => IDLE_MS,
     });
-    base.min(crate::pressure::level().shadow_idle_ms())
+    match crate::pressure::level() {
+        crate::pressure::Level::Normal => base,
+        other => base.min(other.shadow_idle_ms()),
+    }
 }
 
 /// Upload memory cut for one upload: the CPU writes the piece, and the

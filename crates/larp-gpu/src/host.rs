@@ -15228,6 +15228,8 @@ impl Meter {
             );
             larp_core::runinfo::set("telemetry", &tele);
             tracing::info!("[TELEMETRY] {tele}");
+            let target_ms = if low_vram_mode == "6g" { 33.3 } else { 16.7 };
+            crate::governor::observe_frametime(ms as f32, target_ms);
             let _ = std::io::Write::flush(&mut std::io::stdout());
             if let Some(groups) = host_if_initialized().and_then(|h| h.video_memory_groups()) {
                 let line = card_memory_line(groups);
