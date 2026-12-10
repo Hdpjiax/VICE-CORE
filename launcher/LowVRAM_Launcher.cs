@@ -62,10 +62,132 @@ namespace LowVramLauncher
         private TextBox txtGameDir, txtTrainerPath;
         private Label lblCheckLarp, lblCheckGame, lblCheckTrainer, lblCheckCache;
 
-        // Telemetry labels
+        // Telemetry labels & progress bars
         private Label lblFps, lblFrametime, lblGpuBusy, lblBottleneck, lblVram, lblRam, lblRtState, lblGpuUpload, lblStatus;
-        private Timer refreshTimer;
+        private NeonBar barGpu, barVram, barRam, barLaunch;
+        private Timer refreshTimer, launchAnimTimer;
+        private int launchAnimStep = 0;
         private Button btnLaunch, btnSaveOnly, btnTrainer;
+
+        class NeonBar : Control
+        {
+            public float ValueRatio { get; set; }
+            public Color BarColor1 { get; set; }
+            public Color BarColor2 { get; set; }
+            public Color TrackColor { get; set; }
+            public NeonBar()
+            {
+                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+                Height = 6;
+                BarColor1 = Color.FromArgb(0, 229, 255);
+                BarColor2 = Color.FromArgb(255, 62, 157);
+                TrackColor = Color.FromArgb(14, 20, 34);
+            }
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                var g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                var rc = ClientRectangle;
+                using (var tr = new SolidBrush(TrackColor))
+                    g.FillRectangle(tr, rc);
+                float r = Math.Max(0f, Math.Min(1f, ValueRatio));
+                int w = (int)(rc.Width * r);
+                if (w > 1)
+                {
+                    using (var br = new LinearGradientBrush(new Rectangle(0, 0, Math.Max(2, w), rc.Height), BarColor1, BarColor2, 0f))
+                        g.FillRectangle(br, 0, 0, w, rc.Height);
+                }
+            }
+        }
+
+        class DarkComboBox : ComboBox
+        {
+            private readonly Color _bg = Color.FromArgb(20, 29, 48);
+            private readonly Color _hoverBg = Color.FromArgb(32, 48, 78);
+            private readonly Color _accent = Color.FromArgb(0, 229, 255);
+            private readonly Color _fg = Color.FromArgb(245, 248, 252);
+            public DarkComboBox()
+            {
+                DrawMode = DrawMode.OwnerDrawFixed;
+                DropDownStyle = ComboBoxStyle.DropDownList;
+                FlatStyle = FlatStyle.Flat;
+                ItemHeight = 22;
+                BackColor = _bg;
+                ForeColor = _fg;
+                Font = new Font("Segoe UI", 9.2f);
+            }
+            protected override void OnDrawItem(DrawItemEventArgs e)
+            {
+                if (e.Index < 0) return;
+                bool sel = (e.State & DrawItemState.Selected) == DrawItemState.Selected;
+                using (var bg = new SolidBrush(sel ? _hoverBg : _bg))
+                    e.Graphics.FillRectangle(bg, e.Bounds);
+                if (sel)
+                {
+                    using (var bar = new SolidBrush(_accent))
+                        e.Graphics.FillRectangle(bar, e.Bounds.X, e.Bounds.Y + 2, 3, e.Bounds.Height - 4);
+                }
+                string txt = Items[e.Index].ToString();
+                TextRenderer.DrawText(e.Graphics, txt, Font,
+                    new Rectangle(e.Bounds.X + 8, e.Bounds.Y, e.Bounds.Width - 10, e.Bounds.Height),
+                    sel ? _accent : _fg, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+            }
+        }
+
+        class NeonToggle : CheckBox
+        {
+            public Color OnColor1 { get; set; }
+            public Color OnColor2 { get; set; }
+            public NeonToggle()
+            {
+                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+                AutoSize = false;
+                Height = 26;
+                Width = 520;
+                Cursor = Cursors.Hand;
+                OnColor1 = Color.FromArgb(0, 229, 255);
+                OnColor2 = Color.FromArgb(46, 213, 115);
+            }
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                var g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.Clear(Parent != null ? Parent.BackColor : Color.FromArgb(16, 23, 38));
+                var pill = new Rectangle(2, 4, 38, 18);
+                using (var path = RoundRect(pill, 9))
+                {
+                    if (Checked)
+                    {
+                        using (var br = new LinearGradientBrush(pill, OnColor1, OnColor2, 0f))
+                            g.FillPath(br, path);
+                    }
+                    else
+                    {
+                        using (var br = new SolidBrush(Color.FromArgb(34, 46, 72)))
+                            g.FillPath(br, path);
+                        using (var pen = new Pen(Color.FromArgb(64, 84, 120), 1))
+                            g.DrawPath(pen, path);
+                    }
+                }
+                int knobX = Checked ? pill.Right - 16 : pill.X + 2;
+                using (var kb = new SolidBrush(Color.White))
+                    g.FillEllipse(kb, knobX, pill.Y + 2, 14, 14);
+                TextRenderer.DrawText(g, Text, Font, new Rectangle(48, 0, Width - 50, Height),
+                    Checked ? Color.FromArgb(245, 248, 252) : Color.FromArgb(160, 178, 206),
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
+            }
+            private static GraphicsPath RoundRect(Rectangle r, int rad)
+            {
+                var p = new GraphicsPath();
+                int d = rad * 2;
+                p.AddArc(r.X, r.Y, d, d, 180, 90);
+                p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+                p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+                p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+                p.CloseFigure();
+                return p;
+            }
+        }
 
         public LauncherForm()
         {
@@ -88,6 +210,12 @@ namespace LowVramLauncher
             ForeColor = TextWhite;
             Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
             DoubleBuffered = true;
+            try
+            {
+                using (var s = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("LowVRAM_Launcher.ico"))
+                    if (s != null) Icon = new Icon(s);
+            }
+            catch { }
 
             BuildUi();
             AutoDetectPaths();
@@ -150,12 +278,15 @@ namespace LowVramLauncher
             Controls.Add(header);
 
             // Bottom Footer Action Bar
-            var footer = new Panel { Dock = DockStyle.Bottom, Height = 68, BackColor = PanelBg };
+            var footer = new Panel { Dock = DockStyle.Bottom, Height = 74, BackColor = PanelBg };
             footer.Paint += (s, e) =>
             {
                 using (var p = new Pen(CardBorder, 1))
                     e.Graphics.DrawLine(p, 0, 0, footer.Width, 0);
             };
+            barLaunch = new NeonBar { Location = new Point(0, 1), Size = new Size(1060, 4), ValueRatio = 0f, Visible = false };
+            footer.Controls.Add(barLaunch);
+
             btnLaunch = MakeButton("▶  GUARDAR E INICIAR GTA VI", AccentGreen, Color.Black, 260, 44);
             btnLaunch.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
             btnLaunch.Location = new Point(20, 12);
@@ -299,21 +430,21 @@ namespace LowVramLauncher
             // Game Dir picker
             p.Controls.Add(new Label { Text = "Carpeta del Juego (game_scarlett_master.exe):", ForeColor = TextWhite, Location = new Point(14, y), AutoSize = true });
             y += 22;
-            txtGameDir = new TextBox { Location = new Point(14, y), Size = new Size(430, 26), BackColor = CardBg, ForeColor = TextWhite, BorderStyle = BorderStyle.FixedSingle };
-            var btnBrowseGame = MakeButton("📁 Buscar...", AccentCyan, Color.Black, 110, 26);
+            txtGameDir = AddStyledTextBox(p, 14, y, 430);
+            var btnBrowseGame = MakeButton("📁 Buscar...", AccentCyan, Color.Black, 110, 28);
             btnBrowseGame.Location = new Point(452, y);
             btnBrowseGame.Click += (s, e) => BrowseGameFolder();
-            p.Controls.AddRange(new Control[] { txtGameDir, btnBrowseGame });
+            p.Controls.Add(btnBrowseGame);
             y += 38;
 
             // Trainer path picker
-            p.Controls.Add(new Label { Text = "Ejecutable del Mod Menu (GTAVI_ViceTrainer.exe):", ForeColor = TextWhite, Location = new Point(14, y), AutoSize = true });
+            p.Controls.Add(new Label { Text = "Ejecutable del Mod Menu (ViceTrainer.exe):", ForeColor = TextWhite, Location = new Point(14, y), AutoSize = true });
             y += 22;
-            txtTrainerPath = new TextBox { Location = new Point(14, y), Size = new Size(430, 26), BackColor = CardBg, ForeColor = TextWhite, BorderStyle = BorderStyle.FixedSingle };
-            var btnBrowseTrainer = MakeButton("📁 Buscar...", AccentGold, Color.Black, 110, 26);
+            txtTrainerPath = AddStyledTextBox(p, 14, y, 430);
+            var btnBrowseTrainer = MakeButton("📁 Buscar...", AccentGold, Color.Black, 110, 28);
             btnBrowseTrainer.Location = new Point(452, y);
             btnBrowseTrainer.Click += (s, e) => BrowseTrainerExe();
-            p.Controls.AddRange(new Control[] { txtTrainerPath, btnBrowseTrainer });
+            p.Controls.Add(btnBrowseTrainer);
             y += 38;
 
             var btnAuto = MakeButton("🔍 Auto-Detectar Rutas en esta PC", CardBg, AccentCyan, 270, 34);
@@ -346,14 +477,15 @@ namespace LowVramLauncher
             p.Controls.Add(sec);
             y += 32;
 
-            lblFps = AddTelemetryCard(p, "FPS ACTUAL / PROMEDIO", "-- fps", AccentGreen, ref y);
-            lblFrametime = AddTelemetryCard(p, "FRAMETIME / CPU PREP", "-- ms  |  -- ms", AccentCyan, ref y);
-            lblGpuBusy = AddTelemetryCard(p, "USO DE GPU / DRAWS", "-- %  |  -- draws", TextWhite, ref y);
-            lblBottleneck = AddTelemetryCard(p, "CUELLO DE BOTELLA", "Esperando sesión...", AccentGold, ref y);
-            lblVram = AddTelemetryCard(p, "VRAM EN USO", "-- MB", AccentCyan, ref y);
-            lblRam = AddTelemetryCard(p, "RAM DEL PROCESO", "-- MB", TextWhite, ref y);
-            lblRtState = AddTelemetryCard(p, "RAY TRACING & PERFIL", "--", AccentGold, ref y);
-            lblGpuUpload = AddTelemetryCard(p, "MOTOR DE SUBIDA", "--", AccentGreen, ref y);
+            NeonBar unusedBar;
+            lblFps = AddTelemetryCard(p, "FPS ACTUAL / PROMEDIO", "-- fps", AccentGreen, ref y, out unusedBar);
+            lblFrametime = AddTelemetryCard(p, "FRAMETIME / CPU PREP", "-- ms  |  -- ms", AccentCyan, ref y, out unusedBar);
+            lblGpuBusy = AddTelemetryCard(p, "USO DE GPU / DRAWS", "-- %  |  -- draws", TextWhite, ref y, out barGpu, AccentGreen, AccentMagenta);
+            lblBottleneck = AddTelemetryCard(p, "CUELLO DE BOTELLA", "Esperando sesión...", AccentGold, ref y, out unusedBar);
+            lblVram = AddTelemetryCard(p, "VRAM EN USO", "-- MB", AccentCyan, ref y, out barVram, AccentCyan, AccentMagenta);
+            lblRam = AddTelemetryCard(p, "RAM DEL PROCESO", "-- MB", TextWhite, ref y, out barRam, AccentCyan, AccentGold);
+            lblRtState = AddTelemetryCard(p, "RAY TRACING & PERFIL", "--", AccentGold, ref y, out unusedBar);
+            lblGpuUpload = AddTelemetryCard(p, "MOTOR DE SUBIDA", "--", AccentGreen, ref y, out unusedBar);
 
             var btnRefresh = MakeButton("↻  Actualizar Telemetría", CardBg, AccentCyan, 320, 34);
             btnRefresh.Location = new Point(12, y + 6);
@@ -402,31 +534,59 @@ namespace LowVramLauncher
             y += 26;
         }
 
+        private TextBox AddStyledTextBox(Panel p, int x, int y, int w)
+        {
+            var wrap = new Panel { Location = new Point(x, y), Size = new Size(w, 28), BackColor = Color.FromArgb(20, 29, 48), Padding = new Padding(8, 5, 8, 4) };
+            bool focused = false;
+            wrap.Paint += (s, e) =>
+            {
+                using (var pen = new Pen(focused ? AccentCyan : CardBorder, 1))
+                    e.Graphics.DrawRectangle(pen, 0, 0, wrap.Width - 1, wrap.Height - 1);
+            };
+            var tb = new TextBox
+            {
+                Dock = DockStyle.Fill,
+                BackColor = Color.FromArgb(20, 29, 48),
+                ForeColor = TextWhite,
+                BorderStyle = BorderStyle.None,
+                Font = new Font("Segoe UI", 9.2f)
+            };
+            tb.GotFocus += (s, e) => { focused = true; wrap.Invalidate(); };
+            tb.LostFocus += (s, e) => { focused = false; wrap.Invalidate(); };
+            wrap.Controls.Add(tb);
+            p.Controls.Add(wrap);
+            return tb;
+        }
+
         private ComboBox AddRowCombo(Panel p, string label, ref int y, string[] items)
         {
-            var lbl = new Label { Text = label, ForeColor = TextDim, Location = new Point(16, y + 4), Size = new Size(185, 22) };
-            var cb = new ComboBox
+            var lbl = new Label { Text = label, ForeColor = TextDim, Location = new Point(16, y + 5), Size = new Size(185, 22) };
+            var wrap = new Panel { Location = new Point(208, y), Size = new Size(355, 28), BackColor = Color.FromArgb(20, 29, 48), Padding = new Padding(2, 1, 2, 1) };
+            bool hover = false;
+            wrap.Paint += (s, e) =>
             {
-                Location = new Point(208, y),
-                Size = new Size(355, 26),
-                DropDownStyle = ComboBoxStyle.DropDownList,
-                BackColor = CardBg,
-                ForeColor = TextWhite,
-                FlatStyle = FlatStyle.Flat
+                using (var pen = new Pen(hover ? AccentCyan : CardBorder, 1))
+                    e.Graphics.DrawRectangle(pen, 0, 0, wrap.Width - 1, wrap.Height - 1);
             };
+            var cb = new DarkComboBox { Dock = DockStyle.Fill };
+            cb.MouseEnter += (s, e) => { hover = true; wrap.Invalidate(); };
+            cb.MouseLeave += (s, e) => { hover = false; wrap.Invalidate(); };
+            cb.GotFocus += (s, e) => { hover = true; wrap.Invalidate(); };
+            cb.LostFocus += (s, e) => { hover = false; wrap.Invalidate(); };
             cb.Items.AddRange(items);
             cb.SelectedIndex = 0;
+            wrap.Controls.Add(cb);
             p.Controls.Add(lbl);
-            p.Controls.Add(cb);
-            y += 32;
+            p.Controls.Add(wrap);
+            y += 33;
             return cb;
         }
 
         private CheckBox AddCheck(Panel p, string text, bool checkedVal, ref int y)
         {
-            var chk = new CheckBox { Text = text, ForeColor = TextWhite, Location = new Point(18, y), AutoSize = true, Checked = checkedVal };
+            var chk = new NeonToggle { Text = text, Location = new Point(16, y), Checked = checkedVal };
             p.Controls.Add(chk);
-            y += 26;
+            y += 28;
             return chk;
         }
 
@@ -438,23 +598,43 @@ namespace LowVramLauncher
             return l;
         }
 
-        private Label AddTelemetryCard(Panel p, string title, string initialVal, Color valColor, ref int y)
+        private Label AddTelemetryCard(Panel p, string title, string initialVal, Color valColor, ref int y, out NeonBar bar, Color? barC1 = null, Color? barC2 = null)
         {
-            var card = new Panel { Location = new Point(12, y), Size = new Size(320, 52), BackColor = CardBg };
-            card.Paint += (s, e) => { using (var pen = new Pen(CardBorder, 1)) e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1); };
-            var t = new Label { Text = title, Font = new Font("Segoe UI", 7.8f, FontStyle.Bold), ForeColor = TextDim, Location = new Point(10, 5), AutoSize = true };
-            var v = new Label { Text = initialVal, Font = new Font("Segoe UI", 11f, FontStyle.Bold), ForeColor = valColor, Location = new Point(10, 23), Size = new Size(300, 24) };
+            bool hasBar = barC1.HasValue;
+            int h = hasBar ? 58 : 50;
+            var card = new Panel { Location = new Point(12, y), Size = new Size(320, h), BackColor = CardBg };
+            card.Paint += (s, e) =>
+            {
+                using (var pen = new Pen(CardBorder, 1))
+                    e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1);
+                using (var top = new SolidBrush(Color.FromArgb(60, valColor)))
+                    e.Graphics.FillRectangle(top, 1, 1, 3, card.Height - 2);
+            };
+            var t = new Label { Text = title, Font = new Font("Segoe UI", 7.6f, FontStyle.Bold), ForeColor = TextDim, Location = new Point(12, 5), AutoSize = true };
+            var v = new Label { Text = initialVal, Font = new Font("Segoe UI", 10.5f, FontStyle.Bold), ForeColor = valColor, Location = new Point(12, 22), Size = new Size(298, 22) };
             card.Controls.Add(t);
             card.Controls.Add(v);
+            if (hasBar)
+            {
+                bar = new NeonBar { Location = new Point(12, h - 10), Size = new Size(296, 5), BarColor1 = barC1.Value, BarColor2 = barC2.Value, ValueRatio = 0f };
+                card.Controls.Add(bar);
+            }
+            else
+            {
+                bar = null;
+            }
             p.Controls.Add(card);
-            y += 58;
+            y += h + 5;
             return v;
         }
 
         private Button MakeButton(string text, Color bg, Color fg, int w, int h)
         {
             var b = new Button { Text = text, BackColor = bg, ForeColor = fg, Size = new Size(w, h), FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand };
-            b.FlatAppearance.BorderSize = 0;
+            b.FlatAppearance.BorderSize = 1;
+            b.FlatAppearance.BorderColor = Color.FromArgb(Math.Min(255, bg.R + 28), Math.Min(255, bg.G + 28), Math.Min(255, bg.B + 28));
+            b.MouseEnter += (s, e) => b.FlatAppearance.BorderColor = AccentCyan;
+            b.MouseLeave += (s, e) => b.FlatAppearance.BorderColor = Color.FromArgb(Math.Min(255, bg.R + 28), Math.Min(255, bg.G + 28), Math.Min(255, bg.B + 28));
             return b;
         }
 
@@ -824,6 +1004,32 @@ namespace LowVramLauncher
 
             Process.Start(runPsi);
             lblStatus.Text = "Juego iniciado!";
+            if (barLaunch != null)
+            {
+                barLaunch.Visible = true;
+                barLaunch.ValueRatio = 0.1f;
+                launchAnimStep = 1;
+                if (launchAnimTimer == null)
+                {
+                    launchAnimTimer = new Timer { Interval = 45 };
+                    launchAnimTimer.Tick += (s, e) =>
+                    {
+                        launchAnimStep += 3;
+                        if (launchAnimStep >= 100)
+                        {
+                            barLaunch.ValueRatio = 1f;
+                            barLaunch.Invalidate();
+                            launchAnimTimer.Stop();
+                        }
+                        else
+                        {
+                            barLaunch.ValueRatio = launchAnimStep / 100f;
+                            barLaunch.Invalidate();
+                        }
+                    };
+                }
+                launchAnimTimer.Start();
+            }
         }
 
         private void RefreshTelemetry()
@@ -859,19 +1065,46 @@ namespace LowVramLauncher
 
                     if (mFps.Success) lblFps.Text = mFps.Groups[1].Value + " FPS";
                     if (mMs.Success && mCpu.Success) lblFrametime.Text = mMs.Groups[1].Value + " ms  |  CPU " + mCpu.Groups[1].Value + " ms";
-                    if (mBusy.Success && mDraws.Success) lblGpuBusy.Text = mBusy.Groups[1].Value + "  |  " + mDraws.Groups[1].Value + " draws";
+                    if (mBusy.Success && mDraws.Success)
+                    {
+                        lblGpuBusy.Text = mBusy.Groups[1].Value + "  |  " + mDraws.Groups[1].Value + " draws";
+                        float pct;
+                        if (barGpu != null && float.TryParse(mBusy.Groups[1].Value.Replace("%", "").Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out pct))
+                        {
+                            barGpu.ValueRatio = pct / 100f;
+                            barGpu.Invalidate();
+                        }
+                    }
                     if (mBn.Success) lblBottleneck.Text = mBn.Groups[1].Value;
                     if (mRt.Success && mMode.Success) lblRtState.Text = "RT: " + mRt.Groups[1].Value.ToUpper() + "  |  Modo: " + mMode.Groups[1].Value;
                 }
                 if (lastCard != null)
                 {
                     var m = Regex.Match(lastCard, @"in use (\d+) MB of a budget of (\d+) MB");
-                    if (m.Success) lblVram.Text = m.Groups[1].Value + " / " + m.Groups[2].Value + " MB";
+                    if (m.Success)
+                    {
+                        lblVram.Text = m.Groups[1].Value + " / " + m.Groups[2].Value + " MB";
+                        float used, bud;
+                        if (barVram != null && float.TryParse(m.Groups[1].Value, out used) && float.TryParse(m.Groups[2].Value, out bud) && bud > 0)
+                        {
+                            barVram.ValueRatio = used / bud;
+                            barVram.Invalidate();
+                        }
+                    }
                 }
                 if (lastShadow != null)
                 {
                     var m = Regex.Match(lastShadow, @"process (\d+) MB");
-                    if (m.Success) lblRam.Text = m.Groups[1].Value + " MB";
+                    if (m.Success)
+                    {
+                        lblRam.Text = m.Groups[1].Value + " MB";
+                        float rmb;
+                        if (barRam != null && float.TryParse(m.Groups[1].Value, out rmb))
+                        {
+                            barRam.ValueRatio = rmb / 16384f;
+                            barRam.Invalidate();
+                        }
+                    }
                 }
                 lblGpuUpload.Text = gpuUpload != null ? "GPU_UPLOAD Activo" : "Staging / Standard";
             }
