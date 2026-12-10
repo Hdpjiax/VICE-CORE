@@ -15792,7 +15792,7 @@ mod meter_tests {
         // Only the card's memory, where a device reports it, comes between.
         let after = |report: &[String]| -> Option<String> {
             let mut after = from_the_frame_line(report)[1..].iter();
-            after.find(|l| !l.starts_with("  card memory, ")).cloned()
+            after.find(|l| !l.starts_with("  card memory, ") && !l.starts_with("[TELEMETRY] ")).cloned()
         };
         let said = "  Reflex: 3 sleeps before a game tick since the last line, 5.0 ms on average, the longest 9.0 ms";
         assert_eq!(after(&reports[0]).as_deref(), Some(said), "{reports:#?}");
