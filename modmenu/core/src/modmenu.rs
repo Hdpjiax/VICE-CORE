@@ -136,6 +136,7 @@ enum Action {
     ScanOutfit,
     StripOutfitItem(u32),
     StripAllOutfit,
+    RestoreBaseLook,
     ApplyOutfit(Vec<OutfitItem>, String),
     SaveCurrentOutfit,
     GiveAllWeapons,
@@ -2137,6 +2138,7 @@ pub unsafe fn on_game_tick(base: usize) {
                     toast_update = Some("Prenda quitada".to_owned());
                 }
                 Action::StripAllOutfit => {
+                    const PROTECTED_BODY: &[u32] = &[0xadb2_06b7, 0x9a20_772d, 0x72c8_3830];
                     let items = unsafe { engine::outfit_capture_items(base, ped) };
                     if let Ok(mut g_st) = STATE.try_lock()
                         && let Some(s) = g_st.as_mut()
@@ -2144,12 +2146,51 @@ pub unsafe fn on_game_tick(base: usize) {
                         if s.outfit_original.is_empty() && !items.is_empty() {
                             s.outfit_original = items.clone();
                         }
-                        s.outfit_items = items.iter().map(|&it| (it, false)).collect();
                     }
+                    let mut stripped = 0usize;
                     for it in &items {
-                        unsafe { engine::ped_strip_item(base, ped, it.hash) };
+                        if PROTECTED_BODY.contains(&it.hash) {
+                            continue;
+                        }
+                        let ty = unsafe { engine::item_rec_type(base, it.hash) };
+                        let is_removable_cloth = matches!(ty, Some(0xc228_6f01) | Some(0x8bc1_57a3))
+                            || it.hash == 0xb88e_9961;
+                        if is_removable_cloth {
+                            unsafe { engine::ped_strip_item(base, ped, it.hash) };
+                            stripped += 1;
+                        }
                     }
-                    toast_update = Some(format!("Quitadas {} prendas!", items.len()));
+                    let worn = unsafe { export_worn_outfit_disk(base, ped) };
+                    if let Ok(mut g_st) = STATE.try_lock()
+                        && let Some(s) = g_st.as_mut()
+                    {
+                        s.outfit_items = worn.into_iter().map(|it| (it, true)).collect();
+                    }
+                    toast_update = Some(if stripped > 0 {
+                        format!("Quitadas {stripped} prendas (cuerpo protegido)!")
+                    } else {
+                        "Ya estas en look base (cuerpo protegido)".to_owned()
+                    });
+                }
+                Action::RestoreBaseLook => {
+                    if let Some(mhash) = unsafe { engine::entity_model_hash(ped) }
+                        && let Some((model_id, _)) = unsafe { engine::lookup_model(base, mhash) }
+                    {
+                        let look = unsafe { engine::ped_default_look(base, model_id, 0) };
+                        unsafe { engine::ped_load_look(base, model_id, &look) };
+                        let ok = unsafe { engine::ped_dress_look(base, ped, &look) };
+                        let worn = unsafe { export_worn_outfit_disk(base, ped) };
+                        if let Ok(mut g_st) = STATE.try_lock()
+                            && let Some(s) = g_st.as_mut()
+                        {
+                            s.outfit_items = worn.into_iter().map(|it| (it, true)).collect();
+                        }
+                        toast_update = Some(if ok {
+                            "Look base restaurado (top + short original)!".to_owned()
+                        } else {
+                            "Cargando look base, intenta de nuevo en 1s".to_owned()
+                        });
+                    }
                 }
                 Action::ApplyOutfit(items, label) => {
                     if let Some(handle) = unsafe { engine::outfit_start_apply(base, &items) } {
@@ -3377,6 +3418,7 @@ fn poll_ipc(s: &mut ModMenuState, base: usize) {
             ipc::CMD_APPLY_TUNE_PRESET => s.queue.push(Action::ApplyTunePreset(blk.arg_u32, blk.arg_u32_b)),
             ipc::CMD_VEH_SUPER_NITRO => s.queue.push(Action::VehSuperNitro(blk.arg_f32[0])),
             ipc::CMD_BECOME_NEAREST_NPC => s.queue.push(Action::BecomeNearestNpc),
+            ipc::CMD_RESTORE_BASE_LOOK => s.queue.push(Action::RestoreBaseLook),
             _ => {}
         }
     }

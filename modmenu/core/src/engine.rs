@@ -1439,6 +1439,26 @@ pub struct ApparelCatalogEntry {
     pub name: String,
 }
 
+/// Returns the `ITEMDEF_REC_TYPE` for `hash` in `ITEMDEF_REGISTRY`, if present.
+pub unsafe fn item_rec_type(base: usize, hash: u32) -> Option<u32> {
+    let registry = unsafe { rd::<usize>(base + g::ITEMDEF_REGISTRY) };
+    if !plausible(registry) {
+        return None;
+    }
+    let entries = unsafe { rd::<usize>(registry + g::ITEMDEF_ENTRIES) };
+    let count = unsafe { rd::<u16>(registry + g::ITEMDEF_COUNT) } as usize;
+    if !plausible(entries) || count == 0 {
+        return None;
+    }
+    for i in 0..count {
+        let rec = entries + g::ITEMDEF_ENTRY_SIZE * i + g::ITEMDEF_ENTRY_REC;
+        if unsafe { rd::<u32>(rec + g::ITEMDEF_REC_HASH) } == hash {
+            return Some(unsafe { rd::<u32>(rec + g::ITEMDEF_REC_TYPE) });
+        }
+    }
+    None
+}
+
 /// Returns a localized display name for any `ITEMDEF_REGISTRY` item hash.
 /// Checks both swatch label (`mode=0`) and full/parent garment label (`mode=1`).
 pub unsafe fn item_name(base: usize, hash: u32) -> String {

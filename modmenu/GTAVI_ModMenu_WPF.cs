@@ -63,6 +63,7 @@ namespace GTAVIViceTrainer
         public const uint APPLY_TUNE_PRESET = 31;
         public const uint VEH_SUPER_NITRO = 32;
         public const uint BECOME_NEAREST_NPC = 33;
+        public const uint RESTORE_BASE_LOOK = 34;
     }
 
     [StructLayout(LayoutKind.Sequential, Pack = 1)]
@@ -792,8 +793,9 @@ namespace GTAVIViceTrainer
                             new TrainerItem { Label = "Clonar Outfit de NPC Cercano", Desc = "Copia la ropa del peatón más cercano.", Kind = MenuItemKind.Action, OnActivate = () => { SendCmd(Cmd.CLONE_NEAREST_NPC_OUTFIT); ShowToast("Clonando outfit de NPC..."); } },
                             new TrainerItem { Label = "Guardar Outfit Actual", Desc = "Guarda tu conjunto actual en disco.", Kind = MenuItemKind.Action, OnActivate = () => { SendCmd(Cmd.SAVE_OUTFIT); ShowToast("Outfit guardado"); } },
                             new TrainerItem { Label = "Cargar Outfit Guardado", Desc = "Aplica tu outfit guardado anteriormente.", Kind = MenuItemKind.Action, OnActivate = () => { SendCmd(Cmd.APPLY_SAVED_OUTFIT); ShowToast("Aplicando outfit guardado..."); } },
-                            new TrainerItem { Label = "Quitar Toda la Ropa", Desc = "Retira todas las prendas equipadas.", Kind = MenuItemKind.Action, OnActivate = () => { SendCmd(Cmd.STRIP_ALL_OUTFIT); ShowToast("Prendas retiradas"); } },
-                            new TrainerItem { Label = "Restaurar Outfit Original", Desc = "Vuelve al conjunto inicial de la sesión.", Kind = MenuItemKind.Action, OnActivate = () => { SendCmd(Cmd.RESTORE_OUTFIT); ShowToast("Outfit restaurado"); } },
+                            new TrainerItem { Label = "Quitar Ropa (Seguro · Mantiene Cuerpo)", Desc = "Retira prendas equipadas sin borrar cuerpo ni cabeza.", Kind = MenuItemKind.Action, OnActivate = () => { SendCmd(Cmd.STRIP_ALL_OUTFIT); ShowToast("Quitando ropa..."); } },
+                            new TrainerItem { Label = "Restaurar Look Base (Original)", Desc = "Vuelve al top/short base nativo del personaje.", Kind = MenuItemKind.Action, OnActivate = () => { SendCmd(Cmd.RESTORE_BASE_LOOK); ShowToast("Restaurando look base..."); } },
+                            new TrainerItem { Label = "Restaurar Outfit de Sesión", Desc = "Vuelve al conjunto inicial de la sesión.", Kind = MenuItemKind.Action, OnActivate = () => { SendCmd(Cmd.RESTORE_OUTFIT); ShowToast("Outfit restaurado"); } },
                         }
                     };
 
@@ -810,13 +812,14 @@ namespace GTAVIViceTrainer
                     foreach (var w in sortedWorn)
                     {
                         uint h = (uint)w.Hash;
-                        string n = w.Name.StartsWith("Prenda 0x", StringComparison.OrdinalIgnoreCase)
-                            ? "Pieza / Prenda [" + h.ToString("X8") + "]"
+                        bool isInternal = w.Name.StartsWith("Prenda 0x", StringComparison.OrdinalIgnoreCase);
+                        string n = isInternal
+                            ? "Pieza Base [" + h.ToString("X8") + "]"
                             : w.Name;
                         wornItems.Add(new TrainerItem
                         {
                             Label = n,
-                            Desc = "Enter/Clic para quitar esta prenda.",
+                            Desc = isInternal ? "Pieza interna de cuerpo/escena (precaución al quitar)." : "Enter/Clic para quitar esta prenda.",
                             Kind = MenuItemKind.Action,
                             OnActivate = () => { SendCmd(Cmd.STRIP_OUTFIT_ITEM, argU32: h); ShowToast("Quitada: " + n); }
                         });
