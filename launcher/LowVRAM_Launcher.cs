@@ -1236,7 +1236,7 @@ namespace LowVramLauncher
             runPsi.EnvironmentVariables["LARP_PANEL_SHOWN"] = chkPanelShown.Checked ? "1" : "0";
             runPsi.EnvironmentVariables["LARP_KEEP_GAME_TAA"] = "0";
             runPsi.EnvironmentVariables["LARP_ANTILAG2"] = "0";
-            runPsi.EnvironmentVariables["LARP_FG_HUDLESS"] = "0";
+            runPsi.EnvironmentVariables["LARP_FG_HUDLESS"] = "1";
             runPsi.EnvironmentVariables["LARP_FSR_FG_PROXY"] = "1";
             runPsi.EnvironmentVariables["LARP_HOST_RAM_FLOOR_MB"] = "1024";
             runPsi.EnvironmentVariables["LARP_DS_TRIGGERS"] = "1";

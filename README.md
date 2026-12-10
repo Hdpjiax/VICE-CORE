@@ -1,95 +1,57 @@
-# VICE CORE — Low-VRAM GTA VI PC Port (`Xbox Series X|S` Compatibility Layer)
+# VICE CORE — Low-VRAM Compatibility & Performance Fork
 
-[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
-[![Rust](https://img.shields.io/badge/core-Rust%20%2B%20D3D12-orange.svg)](Cargo.toml)
-[![Target](https://img.shields.io/badge/target-GTA%20VI%20(1.0.2.1)-purple.svg)](#compatibility-status)
-
-**VICE CORE** is an open-source (GPL-3.0) **GTA VI / GTA 6 PC port and D3D12.X compatibility layer** forked from [LarpCity](https://github.com/larpcity/larp) and [larp-amd](https://github.com/iceboerg00/larp-amd), engineered specifically for **mid-range and low-VRAM GPUs (6 GB – 12 GB VRAM)** on Windows 11, paired with a native launcher (**ViceCore**) and a universal external/injected trainer (**ViceTrainer**).
-
-> **Legal Notice:** This repository contains **zero game files, assets, keys, or copyrighted binaries**. You must supply your own legal copy of the Xbox Series title (`1.0.2.1`).
+Open-source (GPL-3.0) PC compatibility layer and performance fork for **Grand Theft Auto VI** (based on LarpCity), engineered in **Rust** and **C#** to run smoothly on **6–8 GB VRAM** and **16 GB RAM** systems with minimal frame-time spikes and zero texture corruption.
 
 ---
 
-## Compatibility & Milestone Status
+## Key Engineering Changes (v1.1.0)
 
-| Milestone | Status | Notes |
-| --- | --- | --- |
-| Title Boot & Shader Preload | Passing | `compile_threads = 6`, `pipeline_hold = all` prevents Windows UI freezes |
-| Main Menu & Settings (`F10`) | Passing | Live graphics/RT/input settings persisted to `settings.ini` & `menu.ini` |
-| In-World Gameplay (On-foot / Driving) | Passing | Verified on AMD RDNA 2 (RX 6700 XT) & 6–8 GB VRAM profiles |
-| Cutscenes & Missions | Passing | Tested with `--card-budget 8192` and `texture_detail = 1 level down` |
-| FSR 3.1 Upscaling + Frame Generation | Passing | `LARP_FSR_FG_PROXY=1` swap chain wrapper + `dlssfg` D3D12 barriers |
-| Input (Keyboard/Mouse + DualSense/Xbox) | Passing | Auto-switching button prompts (`LARP_PROMPTS=auto`) |
+### 1. Unified Memory Pressure Controller (`crates/larp-gpu/src/pressure.rs`)
+- Samples DXGI VRAM usage, physical RAM (`GlobalMemoryStatusEx`), and Windows virtual commit charge every `250 ms` into lock-free atomic levels (`Normal`, `Elevated`, `High`, `Critical`).
+- Drives `mips::kept_limit`, `host::ram_idle_ms`, `staging::idle_ms`, `cardmem::Figures::target`, and `pipeline::make::keep_drawn_pipeline` from one shared pressure signal.
 
----
+### 2. Heap Fragmentation & Transient Pool Segregation (`d3d12ma/shim.cpp`, `texheap.rs`, `heaps.rs`)
+- Added a dedicated 4th `D3D12MA::Pool` (`pools[3]`) for transient/streamed non-target textures using smaller blocks (`block/2 >= 8 MiB`), preventing long-lived static textures from pinning `48 MiB` heaps resident.
+- Reduced default `texheap` block sizes (`16 MiB` for `6g`, `24 MiB` for `8g`, `32 MiB` for `high`) and `heaps.rs` buffer heaps (`128 MiB` → `64 MiB`).
 
-## Core Architecture & Low-VRAM Engineering Changes
+### 3. Pager Spin-Loop Relief & Bounded Shadow Sweeps (`pager.rs`, `shadow.rs`)
+- Added a refusal-storm relief valve in `pager::refuse()`: when budget refusals spike under `High` pressure, `cardmem::ask_texture_drop(1)` steps down one mip band via the title's own streamer to break `g_mem_stream_lock` contention.
+- Bounded `shadow::let_go_idle()` to `MAX_PER_TICK = 64` objects per sweep to eliminate submit-thread stalls.
 
-### 1. Memory, Heaps & Descriptor Stability (`crates/larp-gpu`)
-- **Adaptive `16 MiB` Texture Heaps (`texheap.rs`):** Configurable via `LARP_TEXHEAP_MB` (`32` / `48` / `64` MB) to avoid coarse allocation waste and PCIe thrashing on 6–8 GB GPUs.
-- **VRAM Budget & Streaming Pacing (`cardmem.rs`, `pager.rs`):** Atomic `reserve_placement` and explicit `6g` / `8g` / `high` profile defaults (`stream_budget` 2400 / 3072 / 3584 MB; `card_budget` 5120 / 8192 / 10240 MB) with `LARP_HOST_RAM_FLOOR_MB=1024`.
-- **Retired Staged Descriptor Nulling (`descriptor/host.rs`, `descriptor/stage.rs`):** Clears retired `Ended` and `Kept` descriptor slots and resets shifts before returning slots to `heap.free`, eliminating stale-descriptor texture flicker.
-- **Sparse Tile Sync (`sparse.rs`, `host.rs`):** Synchronizes `tiles_behind_copies()` after GPU copies to prevent missing/black surface tiles.
-- **Zero-Copy `GPU_UPLOAD` Opt-In (`shadow.rs`):** Moves experimental in-place `GPU_UPLOAD` overwrites behind opt-in flags (`LARP_BUFOBJ_ZERO_COPY`, `LARP_FED_ZERO_COPY`) to prevent CPU↔GPU in-flight races.
+### 4. Dynamic Performance Governor (`governor.rs`, `larp-hle/src/settings.rs`)
+- Tracks live `frametime_ms` against the active profile target (`33.3 ms` for `6g`, `16.7 ms` for `8g`/`high`) with hysteresis.
+- Adjusts `When::Now` parameters (`small_cull_threshold`, `grass_lod`, `ssro_sample_count`, `texture_upgrades_a_frame`) in `frame_settings_mgr` without triggering a `frame_reset`.
 
-### 2. Frame Generation & Shadow Stability (`dlssfg.rs`, `fsrfg.rs`, `ffx.rs`)
-- **D3D12 Barrier Bracketing (`dlssfg.rs`):** Wraps `depth` and `motion_vectors` copies with `ACCESS_COPY_SOURCE` transitions after upscaling so Frame Generation never samples un-transitioned write buffers.
-- **AMD FSR Frame Generation Proxy (`fsrfg.rs`, `planes.rs`):** Supports `LARP_FSR_FG_PROXY=1` (`ffxCreateContextDescFrameGenerationSwapChainWrapDX12`) for even frame pacing without mesh/shadow duplication.
-- **Interior Shadow Cleanup:** Disables quarter-res local RT denoiser (`rt_local_shadows=off`) in favor of `local_shadow_quality=high` to eliminate 4×4 blocky interior shadows.
-
-### 3. Live Telemetry & Win32 Integration (`host.rs`, `apps/larp/build.rs`)
-- **Real-Time `[TELEMETRY]` Stream:** Emits `fps`, `frametime_ms`, `cpu_prep_ms`, `draws`, `gpu_busy`, `rt`, `mode`, and `bottleneck` lines to stdout/`play.log` with immediate flush.
-- **Embedded Win32 PE Window Icon:** `apps/larp/build.rs` compiles `launcher/LowVRAM_Launcher.ico` into `larp.exe` (`ID 1`) and `make_window` loads it via `LoadIconW`.
+### 5. Launcher & Frame Generation Fixes (`launcher/LowVRAM_Launcher.cs`)
+- Enabled `LARP_FG_HUDLESS=1` and disabled `LARP_KEEP_GAME_TAA=0` to fix FSR 3.1 Frame Generation vehicle shadow ghosting.
+- Re-enabled `LARP_OWNED_SLAB=1`, added **Auto-Optimización Dinámica (Governor)** (`LARP_GOVERNOR`), and **Apply Optimal Preset** (`6g` / `8g` / `high`).
 
 ---
 
-## Native Tooling Included
+## Profile Targets
 
-### `ViceCore` Launcher (`launcher/`)
-- Custom-drawn dark UI (`PremiumSelect`, `PremiumButton`, `NeonToggle`, `NeonBar`) built in C# WinForms without external dependencies.
-- One-click VRAM profiles (`6g`, `8g`, `high`, `custom`), full persistence across `settings.ini` / `menu.ini` / `controls.ini`, portable multi-PC path auto-detection (`game_scarlett_master.exe`), and live `play.log` telemetry bars (GPU %, VRAM MB, RAM MB).
-
-### `ViceTrainer` Universal Mod Menu (`modmenu/`)
-- Standalone WPF overlay (`GTAVI_ModMenu_WPF.cs`) + Rust core (`modmenu/core/` → `GTAVI_ModCore.dll`) communicating over shared memory IPC without interfering with controller input.
-- Native character appearance swap (`LOOK_DEFAULT` / `LOOK_LOAD` / `LOOK_DRESS_PED`) for **Mandy**, **Jason**, and **Lucia** with persistent skin state.
-- Categorized vehicle spawner (320+ models), categorized weapon catalog, 6,900+ wardrobe/hair/preset items, mobile vehicle tuning, personal garage, and configurable global hotkeys (`hotkeys.ini`).
+| Profile | Target FPS (Native / FG) | `--card-budget` / `--stream-budget` | Heap Block |
+|---|---|---|---|
+| **6 GB VRAM (`6g`)** | 30+ / 60 FG | `5120 MB` / `2048 MB` | `16 MiB` |
+| **8 GB VRAM (`8g`)** | 50–60 / 100–120 FG | `7168 MB` / `2816 MB` | `24 MiB` |
+| **High (`high`)** | 60+ / 120 FG | `8192 MB` / `3600 MB` | `32 MiB` |
 
 ---
 
-## Observed Performance Benchmarks
+## Build Instructions
 
-Tested on **AMD Ryzen 5 8500G (6C/12T) · Radeon RX 6700 XT 12 GB (RDNA 2) · 32 GB RAM · NVMe SSD · Windows 11**:
-
-| Profile | Resolution & Upscaler | Frame Gen | Observed FPS | Notes |
-| --- | --- | --- | --- | --- |
-| `8g` (Balanced) | `1664×936`, FSR 3.1 (`0.6667`, sharp `0.2`) | FSR FG Proxy (`2x`) | **50–52 FPS** (outdoors) / **61–66.5 FPS** (interiors) | `--card-budget 8192`, `rt_local_shadows=off`, `local_shadow_quality=high` |
-
----
-
-## Building from Source
-
-### 1. Build the Low-VRAM Engine (`larp.exe`)
-Requires Rust toolchain (`rust-toolchain.toml`) and Windows 10/11 SDK (`rc.exe`, `dxc.exe`):
 ```powershell
-cargo test --workspace
+# Run workspace unit tests
+cargo test -p larp-gpu -p larp-game -p larp-hle
+
+# Build release binary
 cargo build --release -p larp
-```
 
-### 2. Build `ViceCore.exe` Launcher
-```cmd
-cd launcher
-build_vicecore.cmd
-```
-
-### 3. Build `ViceTrainer.exe` & `GTAVI_ModCore.dll`
-```cmd
-cd modmenu
-build_vicetrainer.cmd
+# Build ViceCore Launcher (Windows .NET Framework 4.x)
+C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /target:winexe /out:ViceCore.exe /win32icon:launcher\LowVRAM_Launcher.ico /r:System.Windows.Forms.dll /r:System.Drawing.dll launcher\LowVRAM_Launcher.cs
 ```
 
 ---
 
-## Credits & License
-- Built on top of **[LarpCity (`larp`)](https://github.com/larpcity/larp)**, **[larp-amd](https://github.com/iceboerg00/larp-amd)**, and **[VIctory](https://github.com/Marvisak/VIctory)**.
-- Character appearance RVAs research referenced from **[Sweet-Victory/protagonist-swap-mod](https://github.com/Sweet-Victory/protagonist-swap-mod)** (GPL-3.0).
-- Licensed under **GPL-3.0-or-later** — see [LICENSE](LICENSE).
+## License
+Licensed under **GPL-3.0**. Credits to **LarpCity** for the base translation layer. No copyrighted game assets are included in this repository.
