@@ -52,10 +52,10 @@ namespace LowVramLauncher
         private Panel tabPageMain, tabPageGfx, tabPagePaths;
 
         // Mode & Graphics controls
-        private ComboBox cbMode, cbResolution, cbUpscaler, cbScale, cbSharp, cbFg, cbFgGen;
-        private ComboBox cbGi, cbShadows, cbLighting, cbReflect, cbVolum, cbWater, cbTexDetail;
-        private ComboBox cbTaa, cbAsync, cbFpsCap, cbStreamBudget, cbCardBudget;
-        private ComboBox cbDisplayMode, cbPrompts, cbControlsMode, cbLang;
+        private PremiumSelect cbMode, cbResolution, cbUpscaler, cbScale, cbSharp, cbFg, cbFgGen;
+        private PremiumSelect cbGi, cbShadows, cbLighting, cbReflect, cbVolum, cbWater, cbTexDetail;
+        private PremiumSelect cbTaa, cbAsync, cbFpsCap, cbStreamBudget, cbCardBudget;
+        private PremiumSelect cbDisplayMode, cbPrompts, cbControlsMode, cbLang;
         private CheckBox chkKbDriving, chkInvertY, chkSkipIntro, chkSeriesS, chkPanelShown, chkRtDyn, chkRtHost;
 
         // Portable Paths controls
@@ -100,37 +100,142 @@ namespace LowVramLauncher
             }
         }
 
-        class DarkComboBox : ComboBox
+        class PremiumSelect : Control
         {
-            private readonly Color _bg = Color.FromArgb(20, 29, 48);
-            private readonly Color _hoverBg = Color.FromArgb(32, 48, 78);
-            private readonly Color _accent = Color.FromArgb(0, 229, 255);
-            private readonly Color _fg = Color.FromArgb(245, 248, 252);
-            public DarkComboBox()
+            public class ItemList : List<object>
             {
-                DrawMode = DrawMode.OwnerDrawFixed;
-                DropDownStyle = ComboBoxStyle.DropDownList;
-                FlatStyle = FlatStyle.Flat;
-                ItemHeight = 22;
-                BackColor = _bg;
-                ForeColor = _fg;
+                public void AddRange(string[] arr) { foreach (var s in arr) Add(s); }
+            }
+            public ItemList Items { get; private set; }
+            private int _selectedIndex = -1;
+            private bool _hover = false;
+            private bool _open = false;
+            private ToolStripDropDown _drop;
+            public event EventHandler SelectedIndexChanged;
+
+            public int SelectedIndex
+            {
+                get { return _selectedIndex; }
+                set
+                {
+                    if (value < -1 || value >= Items.Count) return;
+                    if (_selectedIndex != value)
+                    {
+                        _selectedIndex = value;
+                        Invalidate();
+                        if (SelectedIndexChanged != null) SelectedIndexChanged(this, EventArgs.Empty);
+                    }
+                }
+            }
+            public object SelectedItem
+            {
+                get { return (_selectedIndex >= 0 && _selectedIndex < Items.Count) ? Items[_selectedIndex] : null; }
+            }
+
+            public PremiumSelect()
+            {
+                Items = new ItemList();
+                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+                Size = new Size(355, 28);
+                Cursor = Cursors.Hand;
                 Font = new Font("Segoe UI", 9.2f);
             }
-            protected override void OnDrawItem(DrawItemEventArgs e)
+
+            protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+            protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
+            protected override void OnClick(EventArgs e) { OpenDropDown(); base.OnClick(e); }
+
+            private void OpenDropDown()
             {
-                if (e.Index < 0) return;
-                bool sel = (e.State & DrawItemState.Selected) == DrawItemState.Selected;
-                using (var bg = new SolidBrush(sel ? _hoverBg : _bg))
-                    e.Graphics.FillRectangle(bg, e.Bounds);
-                if (sel)
+                if (Items.Count == 0) return;
+                if (_drop != null && _drop.Visible) { _drop.Close(); return; }
+                _open = true;
+                Invalidate();
+
+                var listPanel = new Panel
                 {
-                    using (var bar = new SolidBrush(_accent))
-                        e.Graphics.FillRectangle(bar, e.Bounds.X, e.Bounds.Y + 2, 3, e.Bounds.Height - 4);
+                    BackColor = Color.FromArgb(16, 23, 38),
+                    Width = Width,
+                    AutoScroll = Items.Count > 10,
+                    Height = Math.Min(Items.Count, 10) * 28 + 4
+                };
+                listPanel.Paint += (s, pe) =>
+                {
+                    using (var pen = new Pen(Color.FromArgb(0, 229, 255), 1))
+                        pe.Graphics.DrawRectangle(pen, 0, 0, listPanel.Width - 1, listPanel.Height - 1);
+                };
+
+                for (int i = 0; i < Items.Count; i++)
+                {
+                    int idx = i;
+                    string txt = Items[i].ToString();
+                    bool isSel = (i == _selectedIndex);
+                    var row = new Label
+                    {
+                        Text = "  " + txt,
+                        Location = new Point(2, 2 + i * 28),
+                        Size = new Size(listPanel.Width - (Items.Count > 10 ? 20 : 4), 26),
+                        BackColor = isSel ? Color.FromArgb(28, 44, 74) : Color.FromArgb(16, 23, 38),
+                        ForeColor = isSel ? Color.FromArgb(0, 229, 255) : Color.FromArgb(235, 242, 252),
+                        Font = new Font("Segoe UI", 9f, isSel ? FontStyle.Bold : FontStyle.Regular),
+                        TextAlign = ContentAlignment.MiddleLeft,
+                        Cursor = Cursors.Hand
+                    };
+                    row.MouseEnter += (s, ev) => { row.BackColor = Color.FromArgb(34, 54, 90); row.ForeColor = Color.White; };
+                    row.MouseLeave += (s, ev) => { row.BackColor = isSel ? Color.FromArgb(28, 44, 74) : Color.FromArgb(16, 23, 38); row.ForeColor = isSel ? Color.FromArgb(0, 229, 255) : Color.FromArgb(235, 242, 252); };
+                    row.Click += (s, ev) =>
+                    {
+                        SelectedIndex = idx;
+                        if (_drop != null) _drop.Close();
+                    };
+                    listPanel.Controls.Add(row);
                 }
-                string txt = Items[e.Index].ToString();
-                TextRenderer.DrawText(e.Graphics, txt, Font,
-                    new Rectangle(e.Bounds.X + 8, e.Bounds.Y, e.Bounds.Width - 10, e.Bounds.Height),
-                    sel ? _accent : _fg, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+
+                var host = new ToolStripControlHost(listPanel) { Margin = Padding.Empty, Padding = Padding.Empty, AutoSize = false, Size = listPanel.Size };
+                _drop = new ToolStripDropDown { Padding = Padding.Empty, Margin = Padding.Empty, BackColor = Color.FromArgb(16, 23, 38), DropShadowEnabled = true };
+                _drop.Items.Add(host);
+                _drop.Closed += (s, ev) => { _open = false; Invalidate(); };
+                _drop.Show(this, 0, Height + 2);
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                var g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                var rc = new Rectangle(0, 0, Width - 1, Height - 1);
+                using (var path = RoundRect(rc, 5))
+                {
+                    using (var bg = new SolidBrush(_hover || _open ? Color.FromArgb(24, 35, 58) : Color.FromArgb(18, 27, 46)))
+                        g.FillPath(bg, path);
+                    using (var pen = new Pen(_open ? Color.FromArgb(0, 229, 255) : (_hover ? Color.FromArgb(0, 195, 230) : Color.FromArgb(46, 64, 98)), 1))
+                        g.DrawPath(pen, path);
+                }
+                string text = SelectedItem != null ? SelectedItem.ToString() : "";
+                TextRenderer.DrawText(g, text, Font, new Rectangle(10, 0, Width - 34, Height),
+                    Color.FromArgb(245, 248, 252), TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+
+                // Custom dark chevron arrow (no ugly white Windows button)
+                int cx = Width - 18;
+                int cy = Height / 2 - 2;
+                using (var p = new Pen(_hover || _open ? Color.FromArgb(0, 229, 255) : Color.FromArgb(148, 165, 192), 1.8f))
+                {
+                    p.StartCap = LineCap.Round;
+                    p.EndCap = LineCap.Round;
+                    g.DrawLine(p, cx - 4, cy, cx, cy + 4);
+                    g.DrawLine(p, cx, cy + 4, cx + 4, cy);
+                }
+            }
+
+            private static GraphicsPath RoundRect(Rectangle r, int rad)
+            {
+                var p = new GraphicsPath();
+                int d = rad * 2;
+                p.AddArc(r.X, r.Y, d, d, 180, 90);
+                p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+                p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+                p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+                p.CloseFigure();
+                return p;
             }
         }
 
@@ -558,26 +663,14 @@ namespace LowVramLauncher
             return tb;
         }
 
-        private ComboBox AddRowCombo(Panel p, string label, ref int y, string[] items)
+        private PremiumSelect AddRowCombo(Panel p, string label, ref int y, string[] items)
         {
             var lbl = new Label { Text = label, ForeColor = TextDim, Location = new Point(16, y + 5), Size = new Size(185, 22) };
-            var wrap = new Panel { Location = new Point(208, y), Size = new Size(355, 28), BackColor = Color.FromArgb(20, 29, 48), Padding = new Padding(2, 1, 2, 1) };
-            bool hover = false;
-            wrap.Paint += (s, e) =>
-            {
-                using (var pen = new Pen(hover ? AccentCyan : CardBorder, 1))
-                    e.Graphics.DrawRectangle(pen, 0, 0, wrap.Width - 1, wrap.Height - 1);
-            };
-            var cb = new DarkComboBox { Dock = DockStyle.Fill };
-            cb.MouseEnter += (s, e) => { hover = true; wrap.Invalidate(); };
-            cb.MouseLeave += (s, e) => { hover = false; wrap.Invalidate(); };
-            cb.GotFocus += (s, e) => { hover = true; wrap.Invalidate(); };
-            cb.LostFocus += (s, e) => { hover = false; wrap.Invalidate(); };
+            var cb = new PremiumSelect { Location = new Point(208, y), Size = new Size(355, 28) };
             cb.Items.AddRange(items);
             cb.SelectedIndex = 0;
-            wrap.Controls.Add(cb);
             p.Controls.Add(lbl);
-            p.Controls.Add(wrap);
+            p.Controls.Add(cb);
             y += 33;
             return cb;
         }
@@ -1120,7 +1213,7 @@ namespace LowVramLauncher
 
         private static string FirstToken(string s) { return string.IsNullOrEmpty(s) ? "" : s.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries)[0].Trim(); }
 
-        private static void SelectStartsWith(ComboBox cb, string prefix)
+        private static void SelectStartsWith(PremiumSelect cb, string prefix)
         {
             for (int i = 0; i < cb.Items.Count; i++)
                 if (cb.Items[i].ToString().StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) { cb.SelectedIndex = i; return; }
