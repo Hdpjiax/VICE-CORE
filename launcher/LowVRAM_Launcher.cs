@@ -466,7 +466,7 @@ namespace LowVramLauncher
                 SelectStartsWith(cbResolution, "1280x720");
                 SelectStartsWith(cbUpscaler, "fsr");
                 SelectStartsWith(cbScale, "0.6667");
-                SelectStartsWith(cbSharp, "0.0");
+                SelectStartsWith(cbSharp, "0.2");
                 SelectStartsWith(cbFg, "off");
                 SelectStartsWith(cbGi, "medium");
                 SelectStartsWith(cbShadows, "medium");
@@ -484,7 +484,7 @@ namespace LowVramLauncher
                 SelectStartsWith(cbResolution, "1664x936");
                 SelectStartsWith(cbUpscaler, "fsr");
                 SelectStartsWith(cbScale, "0.6667");
-                SelectStartsWith(cbSharp, "0.0");
+                SelectStartsWith(cbSharp, "0.2");
                 SelectStartsWith(cbFg, "off");
                 SelectStartsWith(cbGi, "medium");
                 SelectStartsWith(cbShadows, "medium");
