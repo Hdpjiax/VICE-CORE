@@ -801,21 +801,27 @@ namespace GTAVIViceTrainer
                 case "worn_list":
                     ReloadCatalogs();
                     var wornItems = new List<TrainerItem>();
-                    foreach (var w in _worn)
+                    var sortedWorn = _worn
+                        .OrderBy(w => w.Name.StartsWith("Prenda 0x", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
+                        .ThenBy(w => w.Name)
+                        .ToList();
+                    foreach (var w in sortedWorn)
                     {
                         uint h = (uint)w.Hash;
-                        string n = w.Name;
+                        string n = w.Name.StartsWith("Prenda 0x", StringComparison.OrdinalIgnoreCase)
+                            ? "Pieza / Prenda [" + h.ToString("X8") + "]"
+                            : w.Name;
                         wornItems.Add(new TrainerItem
                         {
-                            Label = "✕  " + n,
-                            Desc = "Presiona Enter/Clic para quitarte esta prenda.",
+                            Label = n,
+                            Desc = "Enter/Clic para quitar esta prenda.",
                             Kind = MenuItemKind.Action,
                             OnActivate = () => { SendCmd(Cmd.STRIP_OUTFIT_ITEM, argU32: h); ShowToast("Quitada: " + n); }
                         });
                     }
                     if (wornItems.Count == 0)
                         wornItems.Add(new TrainerItem { Label = "(Usa 'Escanear Ropa Actual' primero)", Desc = "Presiona Enter para escanear ahora.", Kind = MenuItemKind.Action, OnActivate = () => SendCmd(Cmd.EXPORT_WORN_OUTFIT) });
-                    return new TrainerPage { Id = "worn_list", Title = "PRENDAS PUESTAS", Items = wornItems };
+                    return new TrainerPage { Id = "worn_list", Title = "PRENDAS PUESTAS (" + wornItems.Count + ")", Items = wornItems };
 
                 case "vehicles":
                     return new TrainerPage
@@ -1082,7 +1088,7 @@ namespace GTAVIViceTrainer
         {
             string s = name.ToLowerInvariant();
             if (s.Contains("tenis") || s.Contains("zapato") || s.Contains("bota") || s.Contains("sandalia") || s.Contains("chancla") || s.Contains("tacón") || s.Contains("mocas")) return "Calzado";
-            if (s.Contains("pelo") || s.Contains("corte ") || s.Contains("cabello") || s.Contains("trenza") || s.Contains("moño") || s.Contains("coleta") || s.Contains("rapado") || s.Contains("castaño") || s.Contains("rubio")) return "Cabello";
+            if (s.Contains("pelo") || s.Contains("corte ") || s.Contains("cabello") || s.Contains("trenza") || s.Contains("moño") || s.Contains("coleta") || s.Contains("rapado") || s.Contains("castaño") || s.Contains("rubio") || s.Contains("bob ") || s.Contains("lacio") || s.Contains("rizado") || s.Contains("ondulado") || s.Contains("platino")) return "Cabello";
             if (s.Contains("barba") || s.Contains("bigote") || s.Contains("perilla") || s.Contains("patilla")) return "Barba";
             if (s.Contains("lente") || s.Contains("gafa") || s.Contains("gorra") || s.Contains("sombrero") || s.Contains("cadena") || s.Contains("collar") || s.Contains("reloj") || s.Contains("anillo") || s.Contains("pulsera") || s.Contains("arete") || s.Contains("mochila") || s.Contains("bolso") || s.Contains("guante") || s.Contains("máscara")) return "Accesorios";
             if (s.Contains("camis") || s.Contains("playera") || s.Contains("top") || s.Contains("blusa") || s.Contains("chamarra") || s.Contains("chaqueta") || s.Contains("sudadera") || s.Contains("hoodie") || s.Contains("vestido") || s.Contains("pantal") || s.Contains("jeans") || s.Contains("short") || s.Contains("falda") || s.Contains("bikini") || s.Contains("traje") || s.Contains("body")) return "Prendas";

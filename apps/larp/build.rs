@@ -316,4 +316,39 @@ fn replacements() {
         failed.extend(compile_failed.into_iter().map(|(_, e)| e));
     }
     assert!(failed.is_empty(), "replacement shaders:\n{}", failed.join("\n"));
+    embed_icon();
+}
+
+fn embed_icon() {
+    let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let ico = manifest_dir.join("../../launcher/LowVRAM_Launcher.ico");
+    println!("cargo:rerun-if-changed={}", ico.display());
+    if !ico.exists() {
+        return;
+    }
+    let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    let rc_file = out_dir.join("larp_icon.rc");
+    let res_file = out_dir.join("larp_icon.res");
+    let ico_escaped = ico.to_string_lossy().replace('\\', "/");
+    let _ = std::fs::write(&rc_file, format!("1 ICON \"{ico_escaped}\"\r\n"));
+    let rc_exe = Path::new(r"C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\rc.exe");
+    let status = if rc_exe.exists() {
+        Command::new(rc_exe)
+            .args(["/nologo", "/fo"])
+            .arg(&res_file)
+            .arg(&rc_file)
+            .status()
+    } else {
+        Command::new("rc.exe")
+            .args(["/nologo", "/fo"])
+            .arg(&res_file)
+            .arg(&rc_file)
+            .status()
+    };
+    if let Ok(s) = status
+        && s.success()
+        && res_file.exists()
+    {
+        println!("cargo:rustc-link-arg-bin=larp={}", res_file.display());
+    }
 }

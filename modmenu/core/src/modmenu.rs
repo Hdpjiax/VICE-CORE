@@ -183,6 +183,8 @@ enum PendingPedSwap {
     SettlingAppearance {
         new_ped: usize,
         new_slot: u32,
+        model_id: u32,
+        look: [u8; 16],
         hash: u64,
         req_word: u16,
         name: String,
@@ -2589,6 +2591,8 @@ pub unsafe fn on_game_tick(base: usize) {
                             "[Swap] create_ped({name}, model_id={model_id:#x}) -> {new_ped:#x}"
                         ));
                         if engine::plausible(new_ped) {
+                            let look = unsafe { engine::ped_default_look(base, model_id, 0) };
+                            unsafe { engine::ped_load_look(base, model_id, &look) };
                             let new_slot =
                                 unsafe { engine::pool_slot_of(base, g::PED_POOL, new_ped) }
                                     .unwrap_or(0);
@@ -2598,12 +2602,14 @@ pub unsafe fn on_game_tick(base: usize) {
                                 s.pending_swap = Some(PendingPedSwap::SettlingAppearance {
                                     new_ped,
                                     new_slot,
+                                    model_id,
+                                    look,
                                     hash,
                                     req_word,
                                     name,
                                     donor_outfit,
                                     save_skin,
-                                    frames_left: 8,
+                                    frames_left: 10,
                                     started: Instant::now(),
                                 });
                             }
@@ -2637,6 +2643,8 @@ pub unsafe fn on_game_tick(base: usize) {
                 PendingPedSwap::SettlingAppearance {
                     new_ped,
                     new_slot,
+                    model_id,
+                    look,
                     hash,
                     req_word,
                     name,
@@ -2659,6 +2667,8 @@ pub unsafe fn on_game_tick(base: usize) {
                             s.pending_swap = Some(PendingPedSwap::SettlingAppearance {
                                 new_ped,
                                 new_slot,
+                                model_id,
+                                look,
                                 hash,
                                 req_word,
                                 name,
@@ -2669,13 +2679,35 @@ pub unsafe fn on_game_tick(base: usize) {
                             });
                         }
                     } else {
+                        let dressed_native = unsafe { engine::ped_dress_look(base, new_ped, &look) };
                         let existing_items = unsafe { engine::outfit_capture_items(base, new_ped) };
                         crate::log_line(&format!(
-                            "[Swap] SettlingAppearance({name}) existing_items={}, donor_outfit={}",
+                            "[Swap] SettlingAppearance({name}, model={model_id:#x}) dressed_native={dressed_native}, existing_items={}, donor_outfit={}",
                             existing_items.len(),
                             donor_outfit.len()
                         ));
-                        if existing_items.is_empty() && !donor_outfit.is_empty() {
+                        if dressed_native || !existing_items.is_empty() {
+                            finalize_swap =
+                                Some((new_ped, new_slot, hash, req_word, name, save_skin));
+                        } else if started.elapsed() < Duration::from_secs(3) {
+                            if let Ok(mut g_st) = STATE.try_lock()
+                                && let Some(s) = g_st.as_mut()
+                            {
+                                s.pending_swap = Some(PendingPedSwap::SettlingAppearance {
+                                    new_ped,
+                                    new_slot,
+                                    model_id,
+                                    look,
+                                    hash,
+                                    req_word,
+                                    name,
+                                    donor_outfit,
+                                    save_skin,
+                                    frames_left: 2,
+                                    started,
+                                });
+                            }
+                        } else if !donor_outfit.is_empty() {
                             if let Some(outfit_handle) =
                                 unsafe { engine::outfit_start_apply(base, &donor_outfit) }
                             {
@@ -3430,6 +3462,7 @@ fn publish_ipc_telemetry(s: &mut ModMenuState, base: usize) {
                         abuf.push_str(&format!("{:08x}|{:08x}|{}\n", a.hash, a.type_hash, a.name.replace('|', " ")));
                     }
                     let _ = std::fs::write(data_file("modmenu_apparel.txt"), abuf);
+                    unsafe { engine::dump_ped_and_item_diagnostics(base, &data_file("modmenu_ped_diag.txt")) };
                     EXPORTED_APPAREL.store(true, Ordering::Release);
                 }
                 let worn = unsafe { export_worn_outfit_disk(base, ped) };

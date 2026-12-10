@@ -1241,6 +1241,40 @@ pub unsafe fn change_player_ped(base: usize, target_ped: usize) -> bool {
     (res[0] as u32) != 0 && unsafe { local_ped(base) } == Some(target_ped)
 }
 
+/// Fills a 16-byte default look descriptor for `model_id` (`index = 0` is default).
+pub unsafe fn ped_default_look(base: usize, model_id: u32, index: u32) -> [u8; 16] {
+    let f: extern "C" fn(*mut u8, u32, u32) =
+        unsafe { core::mem::transmute(base + g::LOOK_DEFAULT) };
+    let mut look = [0u8; 16];
+    f(look.as_mut_ptr(), model_id, index);
+    look
+}
+
+/// Requests streaming of a character look's assets (body, head, hair, outfit).
+pub unsafe fn ped_load_look(base: usize, model_id: u32, look: &[u8; 16]) {
+    let f: extern "C" fn(*mut u8, u32, *const u8, u8) =
+        unsafe { core::mem::transmute(base + g::LOOK_LOAD) };
+    // Game's async look loader holds this 0x40-byte state block across frames.
+    let state: &'static mut [u8; 0x40] = Box::leak(Box::new([0u8; 0x40]));
+    f(state.as_mut_ptr(), model_id, look.as_ptr(), 1);
+}
+
+/// Dresses `ped` in `look` once its outfit record is resident. Returns `false` if not ready yet.
+pub unsafe fn ped_dress_look(base: usize, ped: usize, look: &[u8; 16]) -> bool {
+    let record_of: extern "C" fn(*const u8) -> usize =
+        unsafe { core::mem::transmute(base + g::LOOK_OUTFIT_RECORD) };
+    let record = record_of(look.as_ptr());
+    if !plausible(record) {
+        return false;
+    }
+    let token = unsafe { rd::<u64>(record + g::LOOK_RECORD_TOKEN) };
+    let dress: extern "C" fn(u64, *const u8, u8, u64, *const u8, *const u8) -> u8 =
+        unsafe { core::mem::transmute(base + g::LOOK_DRESS_PED) };
+    let b0 = [0u8; 32];
+    let b1 = [0u8; 32];
+    dress(ped as u64, look.as_ptr(), 2, token, b0.as_ptr(), b1.as_ptr()) != 0
+}
+
 // =============================================================================
 // Outfits / Wardrobe (Capture, Strip, Build & Apply)
 // =============================================================================
@@ -1440,7 +1474,7 @@ pub unsafe fn apparel_catalog(base: usize, ped: usize) -> Vec<ApparelCatalogEntr
         return Vec::new();
     }
     let worn = unsafe { outfit_capture_items(base, ped) };
-    let mut clothing_types: Vec<u32> = Vec::new();
+    let mut clothing_types: Vec<u32> = vec![0xc228_6f01, 0xb9b4_0a57, 0xa6d4_3a68, 0x8bc1_57a3];
     for i in 0..count {
         let rec = entries + g::ITEMDEF_ENTRY_SIZE * i + g::ITEMDEF_ENTRY_REC;
         let h = unsafe { rd::<u32>(rec + g::ITEMDEF_REC_HASH) };
@@ -1489,6 +1523,78 @@ pub unsafe fn apparel_catalog(base: usize, ped: usize) -> Vec<ApparelCatalogEntr
     out.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
     out.dedup_by_key(|e| e.hash);
     out
+}
+
+/// Writes a one-time diagnostic of `ITEMDEF_REGISTRY` types and `PED` archetypes to `modmenu_ped_diag.txt`.
+pub unsafe fn dump_ped_and_item_diagnostics(base: usize, out_path: &std::path::Path) {
+    use std::collections::BTreeMap;
+    let mut out = String::new();
+
+    if let Some((p, storage, stride, cap)) = unsafe { pool_parts(base, g::VEHICLE_MODEL_POOL) } {
+        let flags = unsafe { rd::<usize>(p + g::pool::FLAGS) };
+        let mask = unsafe { rd::<u32>(p + g::pool::LIVE_MASK) };
+        if plausible(flags) {
+            out.push_str("=== ARCHETYPES TYPE_PED (kind==6) ===\n");
+            let mut ped_count = 0usize;
+            for i in 0..cap {
+                let f = unsafe { rd::<u32>(flags + 4 * i) };
+                if (mask & !f) != 0 {
+                    continue;
+                }
+                let mi = storage + stride * i;
+                let kind = unsafe { rd::<u8>(mi + g::archetype::MODEL_TYPE) } & g::archetype::MODEL_TYPE_MASK;
+                if kind == g::archetype::TYPE_PED {
+                    let hash = unsafe { rd::<u64>(mi + g::archetype::MODEL_HASH) };
+                    let name_lbl = unsafe { rd::<u32>(mi + g::vehicle_model::NAME_LABEL) };
+                    let nm = unsafe { text(base, name_lbl) }.unwrap_or_default();
+                    out.push_str(&format!("{hash:016x}|{nm}\n"));
+                    ped_count += 1;
+                }
+            }
+            out.push_str(&format!("TOTAL_TYPE_PED={ped_count}\n\n"));
+        }
+    }
+
+    let registry = unsafe { rd::<usize>(base + g::ITEMDEF_REGISTRY) };
+    if plausible(registry) {
+        let entries = unsafe { rd::<usize>(registry + g::ITEMDEF_ENTRIES) };
+        let count = unsafe { rd::<u16>(registry + g::ITEMDEF_COUNT) } as usize;
+        if plausible(entries) && count > 0 {
+            let mut by_type: BTreeMap<u32, (usize, Vec<String>)> = BTreeMap::new();
+            let mut keyword_hits = Vec::new();
+            for i in 0..count {
+                let rec = entries + g::ITEMDEF_ENTRY_SIZE * i + g::ITEMDEF_ENTRY_REC;
+                let ty = unsafe { rd::<u32>(rec + g::ITEMDEF_REC_TYPE) };
+                let h = unsafe { rd::<u32>(rec + g::ITEMDEF_REC_HASH) };
+                let nm = unsafe { item_name(base, h) };
+                let e = by_type.entry(ty).or_insert((0, Vec::new()));
+                e.0 += 1;
+                if e.1.len() < 4 && !nm.starts_with("Prenda ") {
+                    e.1.push(format!("{h:08x}:{nm}"));
+                }
+                let low = nm.to_ascii_lowercase();
+                if ty == 0xa6d4_3a68
+                    || ty == 0x8bc1_57a3
+                    || (ty == 0xb9b4_0a57 && (low.contains("rubi") || low.contains("onda") || low.contains("ondul") || low.contains("largo") || low.contains("mandy") || low.contains("rostro")))
+                    || low.contains("mandy")
+                    || low.contains("lucia")
+                    || low.contains("jason")
+                {
+                    keyword_hits.push(format!("{ty:08x}|{h:08x}|{nm}"));
+                }
+            }
+            out.push_str("=== ITEMDEF_REC_TYPE SUMMARY ===\n");
+            for (ty, (cnt, samples)) in &by_type {
+                out.push_str(&format!("{ty:08x}|count={cnt}|{}\n", samples.join(" ; ")));
+            }
+            out.push_str("\n=== KEYWORD HITS (mandy/lucia/jason/cabeza/pelo) ===\n");
+            for k in keyword_hits {
+                out.push_str(&k);
+                out.push('\n');
+            }
+        }
+    }
+    let _ = std::fs::write(out_path, out);
 }
 
 /// Finds the nearest live non-player `CPed*` in `PED_POOL` within `max_dist` meters.

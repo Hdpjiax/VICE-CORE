@@ -436,3 +436,10 @@ pub const CHARACTER_MODELS: &[(&str, u64)] = &[
     ("Mandy", 0x9546_0BFD_B390_7738),
 ];
 
+/// Native character look/appearance routines (build 1.0.2.1).
+pub const LOOK_DEFAULT: usize = 0x05B5_6080;
+pub const LOOK_LOAD: usize = 0x05BA_FA20;
+pub const LOOK_OUTFIT_RECORD: usize = 0x0277_8940;
+pub const LOOK_DRESS_PED: usize = 0x019E_4E60;
+pub const LOOK_RECORD_TOKEN: usize = 0x3D8;
+

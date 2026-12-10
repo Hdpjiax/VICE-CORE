@@ -19110,16 +19110,55 @@ mod presenter_window_proc_tests {
     }
 }
 
+fn embedded_window_icon(desired: u8) -> HICON {
+    use windows::Win32::UI::WindowsAndMessaging::{CreateIconFromResourceEx, LR_DEFAULTCOLOR};
+    const ICO: &[u8] = include_bytes!("../../../launcher/LowVRAM_Launcher.ico");
+    if ICO.len() < 6 {
+        return HICON::default();
+    }
+    let count = u16::from_le_bytes([ICO[4], ICO[5]]) as usize;
+    let mut best: Option<(usize, usize, u8)> = None;
+    for i in 0..count {
+        let off = 6 + i * 16;
+        if off + 16 > ICO.len() {
+            break;
+        }
+        let w = ICO[off];
+        let size = u32::from_le_bytes([ICO[off + 8], ICO[off + 9], ICO[off + 10], ICO[off + 11]]) as usize;
+        let data_off = u32::from_le_bytes([ICO[off + 12], ICO[off + 13], ICO[off + 14], ICO[off + 15]]) as usize;
+        if data_off.saturating_add(size) <= ICO.len() && (w == desired || best.is_none()) {
+            best = Some((data_off, size, w));
+            if w == desired {
+                break;
+            }
+        }
+    }
+    if let Some((data_off, size, w)) = best {
+        let px = if w == 0 { 256 } else { w as i32 };
+        // SAFETY: `ICO` is a static slice of valid ICO DIB resource bytes.
+        unsafe { CreateIconFromResourceEx(&ICO[data_off..data_off + size], true, 0x0003_0000, px, px, LR_DEFAULTCOLOR) }
+            .unwrap_or_default()
+    } else {
+        HICON::default()
+    }
+}
+
 fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
     const CLASS: PCWSTR = w!("larp");
     // SAFETY: registers our class once and creates a window of it.
     unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::LoadIconW;
         let instance = GetModuleHandleW(None)?;
+        let res_icon = LoadIconW(Some(instance.into()), PCWSTR(1 as *const u16)).unwrap_or_default();
+        let big_icon = if !res_icon.is_invalid() { res_icon } else { embedded_window_icon(48) };
+        let sm_icon = if !res_icon.is_invalid() { res_icon } else { embedded_window_icon(32) };
         let class = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(window_proc),
             hInstance: instance.into(),
             lpszClassName: CLASS,
+            hIcon: big_icon,
+            hIconSm: sm_icon,
             hCursor: LoadCursorW(None, IDC_ARROW)?,
             ..Default::default()
         };

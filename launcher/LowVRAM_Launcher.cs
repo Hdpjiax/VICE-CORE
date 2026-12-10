@@ -65,6 +65,7 @@ namespace LowVramLauncher
         // Telemetry labels & progress bars
         private Label lblFps, lblFrametime, lblGpuBusy, lblBottleneck, lblVram, lblRam, lblRtState, lblGpuUpload, lblStatus;
         private NeonBar barGpu, barVram, barRam, barLaunch;
+        private bool _isLoading = false;
         private Timer refreshTimer, launchAnimTimer;
         private int launchAnimStep = 0;
         private PremiumButton btnLaunch, btnSaveOnly, btnTrainer;
@@ -565,7 +566,7 @@ namespace LowVramLauncher
                 "high — 12 GB VRAM (1920x1080 · Calidad/FPS)",
                 "custom — Personalizado"
             });
-            cbMode.SelectedIndexChanged += (s, e) => ApplyModePresetToUi();
+            cbMode.SelectedIndexChanged += (s, e) => { if (!_isLoading) ApplyModePresetToUi(); };
 
             y += 6;
             AddSectionHeader(p, "PANTALLA, FPS Y SISTEMA", AccentCyan, ref y);
@@ -995,37 +996,59 @@ namespace LowVramLauncher
 
         private void LoadCurrentSettings()
         {
-            if (File.Exists(settingsIniPath))
+            _isLoading = true;
+            try
             {
-                var d = ParseIni(settingsIniPath);
-                if (d.ContainsKey("resolution")) SelectStartsWith(cbResolution, d["resolution"]);
-                if (d.ContainsKey("upscaler")) SelectStartsWith(cbUpscaler, d["upscaler"]);
-                if (d.ContainsKey("upscaler_sharpening")) SelectStartsWith(cbSharp, d["upscaler_sharpening"]);
-                if (d.ContainsKey("frame_generation")) SelectStartsWith(cbFg, d["frame_generation"]);
-                if (d.ContainsKey("frame_generator")) SelectStartsWith(cbFgGen, d["frame_generator"]);
-                if (d.ContainsKey("global_illumination_quality")) SelectStartsWith(cbGi, d["global_illumination_quality"]);
-                if (d.ContainsKey("directional_shadow_quality")) SelectStartsWith(cbShadows, d["directional_shadow_quality"]);
-                if (d.ContainsKey("lighting_quality")) SelectStartsWith(cbLighting, d["lighting_quality"]);
-                if (d.ContainsKey("reflection_quality")) SelectStartsWith(cbReflect, d["reflection_quality"]);
-                if (d.ContainsKey("volumetrics_quality")) SelectStartsWith(cbVolum, d["volumetrics_quality"]);
-                if (d.ContainsKey("water_quality")) SelectStartsWith(cbWater, d["water_quality"]);
-                if (d.ContainsKey("texture_detail")) SelectStartsWith(cbTexDetail, d["texture_detail"]);
-                if (d.ContainsKey("taa")) SelectStartsWith(cbTaa, d["taa"]);
-                if (d.ContainsKey("async_compute_enabled")) SelectStartsWith(cbAsync, d["async_compute_enabled"]);
-                if (d.ContainsKey("language")) SelectStartsWith(cbLang, d["language"]);
-                if (d.ContainsKey("rt_dynamic_shadows")) chkRtDyn.Checked = d["rt_dynamic_shadows"].Equals("on", StringComparison.OrdinalIgnoreCase);
+                if (File.Exists(menuIniPath))
+                {
+                    var m = ParseIni(menuIniPath);
+                    if (m.ContainsKey("profile")) SelectStartsWith(cbMode, m["profile"]);
+                    else if (m.ContainsKey("low_vram")) SelectStartsWith(cbMode, m["low_vram"]);
+                    if (m.ContainsKey("display_mode")) SelectStartsWith(cbDisplayMode, m["display_mode"]);
+                    if (m.ContainsKey("prompts")) SelectStartsWith(cbPrompts, m["prompts"]);
+                    if (m.ContainsKey("controls")) SelectStartsWith(cbControlsMode, m["controls"]);
+                    if (m.ContainsKey("panel_shown")) chkPanelShown.Checked = m["panel_shown"] != "0";
+                    if (m.ContainsKey("rt_host")) chkRtHost.Checked = m["rt_host"] != "0";
+                    if (m.ContainsKey("card_budget")) SelectStartsWith(cbCardBudget, m["card_budget"]);
+                    if (m.ContainsKey("stream_budget")) SelectStartsWith(cbStreamBudget, m["stream_budget"]);
+                    if (m.ContainsKey("upscaler_scale")) SelectStartsWith(cbScale, m["upscaler_scale"]);
+                    if (m.ContainsKey("fps_cap")) SelectStartsWith(cbFpsCap, m["fps_cap"]);
+                    if (m.ContainsKey("skip_intro")) chkSkipIntro.Checked = m["skip_intro"] != "0";
+                    if (m.ContainsKey("series_s")) chkSeriesS.Checked = m["series_s"] == "1";
+                    else chkSeriesS.Checked = false;
+                }
+                if (File.Exists(settingsIniPath))
+                {
+                    var d = ParseIni(settingsIniPath);
+                    if (d.ContainsKey("resolution")) SelectStartsWith(cbResolution, d["resolution"]);
+                    if (d.ContainsKey("frame_rate") && (!File.Exists(menuIniPath) || !ParseIni(menuIniPath).ContainsKey("fps_cap")))
+                        SelectStartsWith(cbFpsCap, d["frame_rate"]);
+                    if (d.ContainsKey("upscaler")) SelectStartsWith(cbUpscaler, d["upscaler"]);
+                    if (d.ContainsKey("upscaler_sharpening")) SelectStartsWith(cbSharp, d["upscaler_sharpening"]);
+                    if (d.ContainsKey("frame_generation")) SelectStartsWith(cbFg, d["frame_generation"]);
+                    if (d.ContainsKey("frame_generator")) SelectStartsWith(cbFgGen, d["frame_generator"]);
+                    if (d.ContainsKey("global_illumination_quality")) SelectStartsWith(cbGi, d["global_illumination_quality"]);
+                    if (d.ContainsKey("directional_shadow_quality")) SelectStartsWith(cbShadows, d["directional_shadow_quality"]);
+                    if (d.ContainsKey("lighting_quality")) SelectStartsWith(cbLighting, d["lighting_quality"]);
+                    if (d.ContainsKey("reflection_quality")) SelectStartsWith(cbReflect, d["reflection_quality"]);
+                    if (d.ContainsKey("volumetrics_quality")) SelectStartsWith(cbVolum, d["volumetrics_quality"]);
+                    if (d.ContainsKey("water_quality")) SelectStartsWith(cbWater, d["water_quality"]);
+                    if (d.ContainsKey("texture_detail")) SelectStartsWith(cbTexDetail, d["texture_detail"]);
+                    if (d.ContainsKey("taa")) SelectStartsWith(cbTaa, d["taa"]);
+                    if (d.ContainsKey("async_compute_enabled")) SelectStartsWith(cbAsync, d["async_compute_enabled"]);
+                    if (d.ContainsKey("language")) SelectStartsWith(cbLang, d["language"]);
+                    if (d.ContainsKey("rt_dynamic_shadows")) chkRtDyn.Checked = d["rt_dynamic_shadows"].Equals("on", StringComparison.OrdinalIgnoreCase);
+                }
+                if (File.Exists(controlsIniPath))
+                {
+                    var c = ParseIni(controlsIniPath);
+                    if (c.ContainsKey("invert_y")) chkInvertY.Checked = c["invert_y"] == "1";
+                    if (c.ContainsKey("keyboard_driving")) chkKbDriving.Checked = c["keyboard_driving"] != "0";
+                }
             }
-            if (File.Exists(menuIniPath))
+            finally
             {
-                var m = ParseIni(menuIniPath);
-                if (m.ContainsKey("display_mode")) SelectStartsWith(cbDisplayMode, m["display_mode"]);
-                if (m.ContainsKey("prompts")) SelectStartsWith(cbPrompts, m["prompts"]);
-                if (m.ContainsKey("controls")) SelectStartsWith(cbControlsMode, m["controls"]);
-                if (m.ContainsKey("panel_shown")) chkPanelShown.Checked = m["panel_shown"] != "0";
-                if (m.ContainsKey("rt_host")) chkRtHost.Checked = m["rt_host"] != "0";
-                if (m.ContainsKey("card_budget")) SelectStartsWith(cbCardBudget, m["card_budget"]);
-                if (m.ContainsKey("series_s")) chkSeriesS.Checked = m["series_s"] == "1";
-                else chkSeriesS.Checked = false;
+                _isLoading = false;
             }
         }
 
@@ -1042,8 +1065,8 @@ namespace LowVramLauncher
 
                 var settings = File.Exists(settingsIniPath) ? ParseIni(settingsIniPath) : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-                string mode = FirstToken(cbMode.SelectedItem.ToString());
-                if (mode == "custom") mode = "8g";
+                string profile = FirstToken(cbMode.SelectedItem.ToString());
+                string mode = (profile == "custom") ? "8g" : profile;
                 string res = FirstToken(cbResolution.SelectedItem.ToString());
                 string upscaler = FirstToken(cbUpscaler.SelectedItem.ToString());
                 string scale = upscaler == "off" ? "1.0" : FirstToken(cbScale.SelectedItem.ToString());
@@ -1100,6 +1123,7 @@ namespace LowVramLauncher
                     (fps == "120" || fps == "240") ? "60" : fps, streamMb), Encoding.UTF8);
 
                 var menuIni = File.Exists(menuIniPath) ? ParseIni(menuIniPath) : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                menuIni["profile"] = profile;
                 menuIni["rt_host"] = chkRtHost.Checked ? "1" : "0";
                 menuIni["low_vram"] = mode;
                 menuIni["display_mode"] = dispMode;
@@ -1109,6 +1133,9 @@ namespace LowVramLauncher
                 menuIni["keyboard_driving"] = chkKbDriving.Checked ? "1" : "0";
                 menuIni["stream_budget"] = streamMb;
                 menuIni["card_budget"] = string.IsNullOrEmpty(cardBudget) ? "auto" : cardBudget;
+                menuIni["upscaler_scale"] = scale;
+                menuIni["fps_cap"] = fps;
+                menuIni["skip_intro"] = chkSkipIntro.Checked ? "1" : "0";
                 menuIni["lod_scale"] = "1.0";
                 menuIni["series_s"] = chkSeriesS.Checked ? "1" : "0";
                 WriteIni(menuIniPath, menuIni);
