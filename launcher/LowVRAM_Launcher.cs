@@ -1099,6 +1099,13 @@ namespace LowVramLauncher
                 settings["frame_generator"] = fgGen;
                 settings["language"] = lang;
                 settings["vrs_enabled"] = "off";
+                settings["ssro_sample_count"] = "1";
+                settings["small_cull_threshold"] = mode == "6g" ? "2" : (mode == "8g" ? "1.5" : "1");
+                settings["grass_lod"] = mode == "6g" ? "0.5" : (mode == "8g" ? "0.75" : "1");
+                settings["rt_directional_shadows"] = "low";
+                settings["rt_dynamic_shadows"] = "off";
+                settings["rt_lod_light_shadows"] = "off";
+                settings["bvh_quality"] = "low";
                 settings["async_compute_enabled"] = FirstToken(cbAsync.SelectedItem.ToString());
                 settings["transfer_queues_enabled"] = "on";
                 settings["global_illumination_quality"] = FirstToken(cbGi.SelectedItem.ToString());
@@ -1208,7 +1215,7 @@ namespace LowVramLauncher
             runPsi.EnvironmentVariables["LARP_RT"] = chkRtHost.Checked ? "1" : "0";
             runPsi.EnvironmentVariables["LARP_VRS"] = "off";
             runPsi.EnvironmentVariables["LARP_LOW_VRAM"] = mode;
-            runPsi.EnvironmentVariables["LARP_TEXHEAP_MB"] = mode == "6g" ? "32" : "48";
+            runPsi.EnvironmentVariables["LARP_TEXHEAP_MB"] = mode == "6g" ? "16" : (mode == "8g" ? "24" : "32");
             runPsi.EnvironmentVariables["LARP_PRELOAD_THREADS"] = "6";
             runPsi.EnvironmentVariables["LARP_PROMPTS"] = prompts;
             runPsi.EnvironmentVariables["LARP_CONTROLS"] = ctrlMode;
@@ -1220,7 +1227,7 @@ namespace LowVramLauncher
             runPsi.EnvironmentVariables["LARP_HOST_RAM_FLOOR_MB"] = "1024";
             runPsi.EnvironmentVariables["LARP_DS_TRIGGERS"] = "1";
             runPsi.EnvironmentVariables["LARP_HEAP_NONUNIFORM"] = "default,3e7c51f5a390d0f0";
-            runPsi.EnvironmentVariables["LARP_OWNED_SLAB"] = "0";
+            runPsi.EnvironmentVariables["LARP_OWNED_SLAB"] = "1";
             runPsi.EnvironmentVariables["LARP_TRAINER"] = "0";
 
             Process.Start(runPsi);

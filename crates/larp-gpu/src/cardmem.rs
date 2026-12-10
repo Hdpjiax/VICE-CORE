@@ -118,7 +118,14 @@ impl Figures {
     /// it, at least [`MARGIN_LEAST`], keeping generous headroom so WDDM
     /// on 6-8 GB cards never spills active textures into shared RAM.
     pub(crate) fn target(&self) -> u64 {
-        self.budget.saturating_sub((self.budget / 8).max(MARGIN_LEAST))
+        let base_margin = (self.budget / 8).max(MARGIN_LEAST);
+        let extra = match crate::pressure::level() {
+            crate::pressure::Level::Normal => 0,
+            crate::pressure::Level::Elevated => self.budget / 16,
+            crate::pressure::Level::High => self.budget / 10,
+            crate::pressure::Level::Critical => self.budget / 6,
+        };
+        self.budget.saturating_sub(base_margin.saturating_add(extra))
     }
 
     /// The free space the streamed textures' heaps are held at while the

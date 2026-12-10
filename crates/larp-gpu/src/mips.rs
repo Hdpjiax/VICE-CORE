@@ -1745,10 +1745,16 @@ impl Store {
 /// with a budget for the card's memory (`target`) or without one (then
 /// nothing is kept unless the limit asks for it).
 fn kept_limit(target: Option<u64>, cap: Option<u64>) -> u64 {
-    match (cap, target) {
-        (Some(cap), _) => cap,
+    let base = match (cap, target) {
+        (Some(cap), _) => return cap,
         (None, Some(target)) => (target / 24).clamp(128 << 20, 512 << 20),
-        (None, None) => 0,
+        (None, None) => return 0,
+    };
+    match crate::pressure::level() {
+        crate::pressure::Level::Normal => base,
+        crate::pressure::Level::Elevated => base.min(128 << 20),
+        crate::pressure::Level::High => base.min(32 << 20),
+        crate::pressure::Level::Critical => 0,
     }
 }
 

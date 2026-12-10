@@ -37,10 +37,11 @@ const IDLE_MS: u64 = 5_000;
 
 fn idle_ms() -> u64 {
     static MS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *MS.get_or_init(|| match std::env::var("LARP_LOW_VRAM").ok().as_deref().map(str::trim) {
+    let base = *MS.get_or_init(|| match std::env::var("LARP_LOW_VRAM").ok().as_deref().map(str::trim) {
         Some("6g" | "6gb" | "6") => 2_500,
         _ => IDLE_MS,
-    })
+    });
+    base.min(crate::pressure::level().shadow_idle_ms())
 }
 
 /// Upload memory cut for one upload: the CPU writes the piece, and the

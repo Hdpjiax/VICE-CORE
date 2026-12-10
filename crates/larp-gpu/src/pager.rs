@@ -1062,6 +1062,15 @@ fn add(i: usize, n: u64) {
 fn refuse(i: usize, bytes: u64) {
     add(i, 1);
     add(if i == REFUSED_BUDGET { REFUSED_BUDGET_BYTES } else { REFUSED_ROOM_BYTES }, bytes);
+    if i == REFUSED_BUDGET {
+        static STORM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        if STORM.fetch_add(1, Relaxed) % 50_000 == 49_999
+            && crate::pressure::level() >= crate::pressure::Level::High
+            && crate::cardmem::texture_drop() == 0
+        {
+            crate::cardmem::ask_texture_drop(1);
+        }
+    }
 }
 
 /// The shortest time between two INFO lines of refused hand-outs.

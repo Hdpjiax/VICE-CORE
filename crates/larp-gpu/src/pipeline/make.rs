@@ -559,7 +559,10 @@ fn kept_under_commit_guard(wanted: bool, commit_low: bool) -> bool {
 }
 
 fn keep_drawn_pipeline(key: &str) -> bool {
-    keep_drawn_pipelines_enabled() && !DRAWN_COMMIT_LOW.load(Ordering::Relaxed) && drawn_before(key)
+    keep_drawn_pipelines_enabled()
+        && !DRAWN_COMMIT_LOW.load(Ordering::Relaxed)
+        && crate::pressure::level() < crate::pressure::Level::High
+        && drawn_before(key)
 }
 
 /// Sets the startup policy before any host pipelines are created.

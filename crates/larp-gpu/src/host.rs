@@ -1166,9 +1166,10 @@ pub(crate) fn ram_idle_ms(avail_phys: Option<u64>) -> u64 {
     const MODERATE_MS: u64 = 5_000;
     const HIGH_MS: u64 = 2_000;
     let base = match std::env::var("LARP_LOW_VRAM").ok().as_deref().map(str::trim) {
-        Some("6g" | "6gb" | "6" | "8g" | "8gb" | "8") => 5_000,
+        Some("6g" | "6gb" | "6" | "8g" | "8gb" | "8") => 4_000,
         _ => NORMAL_MS,
     };
+    let base = base.min(crate::pressure::level().shadow_idle_ms());
     let Some(avail) = avail_phys else {
         return base;
     };
@@ -1271,6 +1272,7 @@ fn should_sweep_before_submit(behind: bool, now: u64, last_swept: u64) -> bool {
 /// names any more (copies of windows of title memory).
 fn sweep() {
     tick();
+    crate::pressure::tick();
     // Staged views, every few frames (`crate::descriptor::stage`).
     crate::descriptor::stage::sweep();
     static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

@@ -66,11 +66,16 @@ unsafe extern "C" {
 pub(crate) fn block_bytes() -> u64 {
     static BLOCK_BYTES: OnceLock<u64> = OnceLock::new();
     *BLOCK_BYTES.get_or_init(|| {
+        let default_mb = match std::env::var("LARP_LOW_VRAM").ok().as_deref().map(str::trim) {
+            Some("6g" | "6gb" | "6") => 16,
+            Some("8g" | "8gb" | "8") => 24,
+            _ => 32,
+        };
         let mb = std::env::var("LARP_TEXHEAP_MB")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
             .map(|v| v.clamp(8, 64))
-            .unwrap_or(64);
+            .unwrap_or(default_mb);
         mb << 20
     })
 }
