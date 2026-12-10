@@ -878,7 +878,7 @@ namespace LowVramLauncher
             {
                 SelectStartsWith(cbResolution, "1920x1080");
                 SelectStartsWith(cbUpscaler, "fsr");
-                SelectStartsWith(cbScale, "0.79");
+                SelectStartsWith(cbScale, "0.6667");
                 SelectStartsWith(cbFg, "off");
                 SelectStartsWith(cbGi, "medium");
                 SelectStartsWith(cbShadows, "medium");
