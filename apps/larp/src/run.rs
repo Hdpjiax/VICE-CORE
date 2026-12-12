@@ -18,6 +18,11 @@ pub fn run(
     use larp_hle::{HleResolver, HostPolicy};
     use larp_loader::{BindReport, UnimplementedPolicy, WithTitleDlls};
 
+    // Frame-generation tools beside larp.exe (OptiScaler, MFG Unlocker),
+    // noted before the title (and frame generation) starts.
+    if execute {
+        note_fg_tools_beside_exe();
+    }
     // A title that relaunched itself: the old process must be gone first.
     larp_hle::modules::lifecycle::wait_for_previous();
     let cfg = larp_core::Config::load()?;
@@ -43,6 +48,8 @@ pub fn run(
         keep_env.as_deref(),
         keep.as_deref(),
     ));
+    let threads = larp_hle::settings::layer_value(&settings, "preload_threads");
+    apply_preload_threads(threads.as_deref());
     let images = cfg.cache_subdir("images")?;
     larp_hle::modules::d3d12x::use_shader_cache(cfg.cache_subdir("shaders")?, pipelines_dir(&cfg, &settings)?);
     // Our replacement shaders, before the title starts.
@@ -209,6 +216,17 @@ pub fn run(
     larp_hle::modules::placement::start();
     // The settings file before the hooks that read it.
     larp_hle::settings::load(larp_hle::runtime::title().settings_file());
+    // A new install: the recommended settings for this PC are offered once
+    // (asked, never applied unasked; `larp recommend` shows the same lines
+    // and only its `--apply` writes). Quiet in Safe Mode: recovery first,
+    // and its conservative budgets are this run's, not a proposal.
+    // `LARP_SAFE_MODE` is set by `safe_mode::apply` however Safe Mode was
+    // asked for. Wired against the upstream
+    // `larp_hle::settings::recommend` API, which lands with the settings
+    // side of this phase.
+    if execute && std::env::var_os("LARP_SAFE_MODE").is_none() {
+        larp_hle::settings::recommend::offer();
+    }
     if let Some(res) = larp_hle::settings::requested_resolution() {
         let series_s = matches!(console, Console::SeriesS);
         if matches!(res, (3440, 1440) | (5120, 1440)) {
@@ -244,6 +262,7 @@ pub fn run(
     crate::subrender::recording_threads(&hash, image.base());
     bvh_builder(&image, &hash)?;
     crate::hooks::constant_uploads(&hash, image.base());
+    crate::hooks::fence_wait(&hash, image.base());
     crate::hooks::audio_mix_unlock(&hash, image.base());
     crate::hooks::spatial_audio_init(&hash, image.base());
     crate::hooks::capacities(&hash, image.base());
@@ -368,9 +387,74 @@ fn keep_graphics_pipelines(env: Option<&std::ffi::OsStr>, setting: Option<&str>)
     }
 }
 
+/// The pipeline worker count `preload_threads` in settings.ini asks for:
+/// its trimmed value, or none where it is empty or `default` (the count by
+/// processors and memory). Read before the title starts, as
+/// `keep_graphics_pipelines` is.
+fn preload_threads_setting(setting: Option<&str>) -> Option<String> {
+    let value = setting?.trim();
+    (!value.is_empty() && !value.eq_ignore_ascii_case("default")).then(|| value.to_owned())
+}
+
+/// Whether the launch said this is a UMA host (`LARP_UMA=1`, the interim
+/// until automatic detection): the same reading `cardmem::share_pool` uses.
+fn uma_asked(value: Option<&str>) -> bool {
+    value.is_some_and(|v| matches!(v.trim(), "1" | "true" | "on" | "yes"))
+}
+
+/// The default worker cap on a UMA host: compilation shares the memory the
+/// GPU streams from, so fewer workers by default (2 to 4). An explicit
+/// count from the environment or settings still wins.
+const fn uma_worker_cap(logical: usize) -> usize {
+    let quarter = logical / 4;
+    if quarter < 2 {
+        2
+    } else if quarter > 4 {
+        4
+    } else {
+        quarter
+    }
+}
+
+/// What startup asks the pipeline workers for, as the value to hand
+/// `LARP_PRELOAD_THREADS` (which `larp_gpu`'s worker count already reads,
+/// winning over its default): the settings value where neither variable
+/// names a count, else the UMA cap where the launch said UMA, else none
+/// (the default by processors and memory stands). The AMD cap and the
+/// glass/compiler-guard scoping live with the workers in
+/// `pipeline::make`, not here.
+fn preload_threads_ask(
+    env_set: bool,
+    setting: Option<&str>,
+    uma: bool,
+    logical: usize,
+) -> Option<String> {
+    if env_set {
+        return None;
+    }
+    preload_threads_setting(setting)
+        .or_else(|| uma.then(|| uma_worker_cap(logical).to_string()))
+}
+
+fn apply_preload_threads(setting: Option<&str>) {
+    let env_set = std::env::var_os("LARP_PRELOAD_THREADS").is_some()
+        || std::env::var_os("LARP_PRELOAD_CPU").is_some();
+    let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
+    if let Some(ask) = preload_threads_ask(
+        env_set,
+        setting,
+        uma_asked(std::env::var("LARP_UMA").ok().as_deref()),
+        logical,
+    ) {
+        // SAFETY: startup, before the title or any worker thread starts;
+        // no other thread reads the environment concurrently yet.
+        unsafe { std::env::set_var("LARP_PRELOAD_THREADS", ask) };
+    }
+}
+
 #[cfg(test)]
 mod pipeline_residency_tests {
-    use super::keep_graphics_pipelines;
+    use super::{keep_graphics_pipelines, preload_threads_ask, preload_threads_setting, uma_worker_cap};
     use std::ffi::OsStr;
 
     #[test]
@@ -392,6 +476,36 @@ mod pipeline_residency_tests {
         assert!(!keep_graphics_pipelines(Some(OsStr::new("0 ")), Some("on")));
         assert!(!keep_graphics_pipelines(Some(OsStr::new("")), Some("on")));
         assert!(!keep_graphics_pipelines(Some(OsStr::new("11")), None));
+    }
+    #[test]
+    fn preload_threads_is_asked_for_unless_it_is_default() {
+        assert_eq!(preload_threads_setting(None), None);
+        assert_eq!(preload_threads_setting(Some("default")), None);
+        assert_eq!(preload_threads_setting(Some(" DEFAULT ")), None);
+        assert_eq!(preload_threads_setting(Some("")), None);
+        assert_eq!(preload_threads_setting(Some("low")), Some("low".to_owned()));
+        assert_eq!(preload_threads_setting(Some(" 3 ")), Some("3".to_owned()));
+    }
+
+    #[test]
+    fn environment_wins_then_settings_then_the_uma_cap() {
+        // Either variable set: nothing is handed over, whatever settings say.
+        assert_eq!(preload_threads_ask(true, Some("low"), true, 16), None);
+        // Settings beat the UMA cap; an explicit count always wins.
+        assert_eq!(
+            preload_threads_ask(false, Some("high"), true, 16),
+            Some("high".to_owned())
+        );
+        // UMA with no explicit count: capped 2..=4 by processors.
+        assert_eq!(uma_worker_cap(4), 2);
+        assert_eq!(uma_worker_cap(12), 3);
+        assert_eq!(uma_worker_cap(32), 4);
+        assert_eq!(
+            preload_threads_ask(false, Some("default"), true, 16),
+            Some("4".to_owned())
+        );
+        // Neither: the default by processors and memory stands.
+        assert_eq!(preload_threads_ask(false, None, false, 16), None);
     }
 }
 
@@ -1093,5 +1207,303 @@ mod quiet_title_watchdog_tests {
             worker: Some(worker),
         });
         assert!(finished.load(Ordering::Acquire));
+    }
+}
+
+/// The names OptiScaler is installed under beside a program (its own setup
+/// offers them), and the two it has as a plugin.
+const OPTISCALER_NAMES: [&str; 9] = [
+    "dxgi.dll",
+    "winmm.dll",
+    "version.dll",
+    "dbghelp.dll",
+    "d3d12.dll",
+    "wininet.dll",
+    "winhttp.dll",
+    "OptiScaler.dll",
+    "OptiScaler.asi",
+];
+
+/// A frame-generation tool beside `larp.exe`, as its version resource names
+/// it (never by file name: the proxy names are any mod's).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FgTool {
+    OptiScaler,
+    MfgUnlocker,
+}
+
+fn u16_at(bytes: &[u8], at: usize) -> Option<u16> {
+    let b = bytes.get(at..at.checked_add(2)?)?;
+    Some(u16::from_le_bytes([b[0], b[1]]))
+}
+
+fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
+    let b = bytes.get(at..at.checked_add(4)?)?;
+    Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+/// Where the `.rsrc` section of a PE image is in its file (offset, size).
+fn rsrc_range(headers: &[u8]) -> Option<(u64, u64)> {
+    if u16_at(headers, 0)? != 0x5A4D {
+        return None;
+    }
+    let nt = u32_at(headers, 0x3C)? as usize;
+    if u32_at(headers, nt)? != 0x0000_4550 {
+        return None;
+    }
+    let sections = usize::from(u16_at(headers, nt.checked_add(6)?)?);
+    let optional = usize::from(u16_at(headers, nt.checked_add(20)?)?);
+    let table = nt.checked_add(24)?.checked_add(optional)?;
+    (0..sections).find_map(|n| {
+        let at = table.checked_add(n.checked_mul(40)?)?;
+        let name = headers.get(at..at.checked_add(8)?)?;
+        if name != b".rsrc\0\0\0" {
+            return None;
+        }
+        let size = u32_at(headers, at + 16)?;
+        let offset = u32_at(headers, at + 20)?;
+        (size != 0 && offset != 0).then_some((u64::from(offset), u64::from(size)))
+    })
+}
+
+/// The value of `key` in a version resource's string table, in the bytes of
+/// the `.rsrc` section: the key as UTF-16 with its NUL, the padding to a
+/// 32-bit boundary, then the value up to its NUL. Only `.rsrc` is given
+/// here: elsewhere in an image the same key is program data. The last one
+/// found stands.
+fn version_string(rsrc: &[u8], key: &str) -> Option<String> {
+    let needle: Vec<u8> = key.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+    let mut found = None;
+    let mut from = 0;
+    while let Some(at) = rsrc.get(from..).and_then(|rest| rest.windows(needle.len()).position(|w| w == needle)) {
+        let mut start = from + at + needle.len();
+        from = start;
+        if u16_at(rsrc, start) == Some(0) {
+            start += 2;
+        }
+        let value: Vec<u16> = (0..128).map_while(|n| u16_at(rsrc, start + n * 2).filter(|&c| c != 0)).collect();
+        if !value.is_empty() {
+            found = Some(String::from_utf16_lossy(&value));
+        }
+    }
+    found
+}
+
+/// Which tool the file at `path` is, by its version resource alone. No
+/// version resource is looked for past 48 MiB of `.rsrc`.
+fn identify_fg_tool(path: &Path) -> Option<FgTool> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut headers = vec![0u8; 64 << 10];
+    let read = file.read(&mut headers).ok()?;
+    headers.truncate(read);
+    let (offset, size) = rsrc_range(&headers)?;
+    let size = size.min(48 << 20);
+    file.seek(SeekFrom::Start(offset)).ok()?;
+    let mut rsrc = vec![0u8; size as usize];
+    file.read_exact(&mut rsrc).ok()?;
+    let product = version_string(&rsrc, "ProductName");
+    let original = version_string(&rsrc, "OriginalFilename");
+    let is = |value: &Option<String>, name: &str| value.as_deref().is_some_and(|v| v.trim().eq_ignore_ascii_case(name));
+    if is(&product, "OptiScaler") || is(&original, "OptiScaler.dll") {
+        Some(FgTool::OptiScaler)
+    } else if is(&product, "MFG Unlocker") || is(&original, "MFGUnlocker.dll") {
+        Some(FgTool::MfgUnlocker)
+    } else {
+        None
+    }
+}
+
+/// What `OptiScaler.ini` says of frame generation; `None` where a key is
+/// not there or left at `auto`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct OptiScalerIni {
+    enabled: Option<bool>,
+    input: Option<String>,
+    output: Option<String>,
+    interpolation: Option<u32>,
+}
+
+/// Reads `OptiScaler.ini`: `[FrameGen] Enabled/FGInput/FGOutput` and
+/// `[XeFG] InterpolationCount`, sections and keys without regard to case;
+/// `;`/`#` start a comment line; `auto` and an empty value are "not set".
+fn parse_optiscaler_ini(text: &str) -> OptiScalerIni {
+    let mut found = OptiScalerIni::default();
+    let mut section = String::new();
+    for line in text.lines() {
+        let line = line.trim().trim_start_matches('\u{feff}');
+        if line.is_empty() || line.starts_with(';') || line.starts_with('#') {
+            continue;
+        }
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.split(']').next()) {
+            section = name.trim().to_ascii_lowercase();
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else { continue };
+        let key = key.trim().to_ascii_lowercase();
+        let value = value.trim().to_ascii_lowercase();
+        if value.is_empty() || value == "auto" {
+            continue;
+        }
+        let truth = match value.as_str() {
+            "true" | "1" => Some(true),
+            "false" | "0" => Some(false),
+            _ => None,
+        };
+        match (section.as_str(), key.as_str()) {
+            ("framegen", "enabled") => found.enabled = truth,
+            ("framegen", "fginput") => found.input = Some(value),
+            ("framegen", "fgoutput") => found.output = Some(value),
+            ("xefg", "interpolationcount") => {
+                found.interpolation = value.parse().ok().filter(|n| (1..=8).contains(n));
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// The menu's sentence for OptiScaler beside `larp.exe`, as its ini says
+/// (`None`: no `OptiScaler.ini` there).
+fn optiscaler_note(ini: Option<&OptiScalerIni>) -> String {
+    let Some(ini) = ini else {
+        return "OptiScaler: there, no OptiScaler.ini (frame generation as its menu says; Insert).".to_owned();
+    };
+    fn named(v: &Option<String>) -> Option<&str> {
+        v.as_deref().filter(|v| *v != "nofg")
+    }
+    let (Some(input), Some(output)) = (named(&ini.input), named(&ini.output)) else {
+        return "OptiScaler: there, its frame generation off in OptiScaler.ini.".to_owned();
+    };
+    if ini.enabled != Some(true) {
+        return "OptiScaler: there, its frame generation off in OptiScaler.ini.".to_owned();
+    }
+    let generator = match output {
+        "xefg" => "XeSS frame generation (XeFG)",
+        "fsrfg" => "FSR frame generation",
+        "nukems" => "FSR 3 frame generation (dlssg-to-fsr3)",
+        _ => "its own generator",
+    };
+    let count = ini
+        .interpolation
+        .filter(|_| output == "xefg")
+        .map_or_else(String::new, |n| format!(", {n}x set in OptiScaler.ini"));
+    if matches!(input, "dlssg" | "nukems") {
+        format!("OptiScaler: frames made by {generator} from DLSS-G's inputs{count} (Insert: its menu).")
+    } else {
+        format!("OptiScaler: frames made by {generator} (FGInput={input}{count}; Insert: its menu).")
+    }
+}
+
+/// OptiScaler (and an MFG Unlocker) beside `larp.exe`: OptiScaler's
+/// sentence is given to the frame-generation status
+/// (`larp_hle::mfg::set_optiscaler`), so DLSS-G's own account of the frames
+/// it shows is not read as a refusal where OptiScaler's generator makes
+/// them. Nothing is loaded here: `mods` already ran. An unlocker beside the
+/// exe that nobody asked for is only said -- `LARP_MFG_UNLOCKER=0` (or
+/// `false`, `off`, `no`; [`larp_hle::mfg::explicitly_off`]) keeps it out of
+/// the asking, and `=1` is how it is used.
+fn note_fg_tools_beside_exe() {
+    let Some(bin) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)) else {
+        return;
+    };
+    let mut optiscaler = None;
+    let mut unlocker = None;
+    for name in OPTISCALER_NAMES.iter().chain(["MFGUnlocker.dll"].iter()) {
+        let path = bin.join(*name);
+        if !path.is_file() {
+            continue;
+        }
+        match identify_fg_tool(&path) {
+            Some(FgTool::OptiScaler) if optiscaler.is_none() => optiscaler = Some(path),
+            Some(FgTool::MfgUnlocker) if unlocker.is_none() => unlocker = Some(path),
+            _ => {}
+        }
+    }
+    if let Some(dll) = optiscaler {
+        let ini = std::fs::read(bin.join("OptiScaler.ini"))
+            .ok()
+            .map(|bytes| parse_optiscaler_ini(&String::from_utf8_lossy(&bytes)));
+        tracing::info!(
+            path = %dll.display(),
+            ini = ini.is_some(),
+            "OptiScaler found beside larp.exe (not part of larp)"
+        );
+        println!("optiscaler     {} beside larp.exe", dll.file_name().unwrap_or_default().to_string_lossy());
+        larp_hle::mfg::set_optiscaler(optiscaler_note(ini.as_ref()));
+    }
+    if let Some(dll) = unlocker
+        && !larp_hle::mfg::external_loaded()
+    {
+        if larp_hle::mfg::explicitly_off() {
+            tracing::info!(
+                path = %dll.display(),
+                "MFG Unlocker beside larp.exe, kept out by LARP_MFG_UNLOCKER off"
+            );
+        } else if !larp_hle::mfg::enabled() {
+            tracing::info!(
+                path = %dll.display(),
+                "MFG Unlocker beside larp.exe, not asked for: LARP_MFG_UNLOCKER=1 uses it"
+            );
+            println!("mfg unlocker   beside larp.exe, not asked for (LARP_MFG_UNLOCKER=1 uses it)");
+        }
+    }
+}
+
+#[cfg(test)]
+mod fg_tools_tests {
+    use super::{optiscaler_note, parse_optiscaler_ini, rsrc_range, version_string};
+
+    #[test]
+    fn optiscaler_ini_reads_framegen_and_xefg() {
+        let ini = parse_optiscaler_ini(
+            "; comment\n[FrameGen]\nEnabled=true\nFGInput=dlssg\nFGOutput=XeFG\n[XeFG]\nInterpolationCount=3\n",
+        );
+        assert_eq!(ini.enabled, Some(true));
+        assert_eq!(ini.input.as_deref(), Some("dlssg"));
+        assert_eq!(ini.output.as_deref(), Some("xefg"));
+        assert_eq!(ini.interpolation, Some(3));
+        assert_eq!(
+            optiscaler_note(Some(&ini)),
+            "OptiScaler: frames made by XeSS frame generation (XeFG) from DLSS-G's inputs, 3x set in OptiScaler.ini (Insert: its menu)."
+        );
+    }
+
+    #[test]
+    fn optiscaler_note_off_without_ini_or_enabled_framegen() {
+        assert!(optiscaler_note(None).contains("no OptiScaler.ini"));
+        let off = parse_optiscaler_ini("[FrameGen]\nEnabled=false\nFGInput=dlssg\nFGOutput=xefg\n");
+        assert!(optiscaler_note(Some(&off)).contains("off in OptiScaler.ini"));
+        let auto = parse_optiscaler_ini("[FrameGen]\nEnabled=auto\nFGInput=auto\n");
+        assert_eq!(auto.enabled, None);
+        assert_eq!(auto.input, None);
+    }
+
+    #[test]
+    fn version_string_reads_the_last_value_in_rsrc() {
+        let utf16 = |s: &str| s.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+        let mut rsrc = utf16("ProductName");
+        rsrc.extend(utf16("Something Else"));
+        rsrc.extend(utf16("ProductName"));
+        rsrc.extend([0, 0]);
+        rsrc.extend(utf16("OptiScaler"));
+        assert_eq!(version_string(&rsrc, "ProductName").as_deref(), Some("OptiScaler"));
+        assert_eq!(version_string(&rsrc, "OriginalFilename"), None);
+    }
+
+    #[test]
+    fn rsrc_range_finds_the_section() {
+        let mut pe = vec![0u8; 512];
+        pe[0..2].copy_from_slice(&0x5A4Du16.to_le_bytes());
+        pe[0x3C..0x40].copy_from_slice(&64u32.to_le_bytes());
+        pe[64..68].copy_from_slice(&0x0000_4550u32.to_le_bytes());
+        pe[70..72].copy_from_slice(&1u16.to_le_bytes());
+        pe[84..86].copy_from_slice(&240u16.to_le_bytes());
+        let table = 64 + 24 + 240;
+        pe[table..table + 5].copy_from_slice(b".rsrc");
+        pe[table + 16..table + 20].copy_from_slice(&1234u32.to_le_bytes());
+        pe[table + 20..table + 24].copy_from_slice(&4096u32.to_le_bytes());
+        assert_eq!(rsrc_range(&pe), Some((4096, 1234)));
+        assert_eq!(rsrc_range(&[0u8; 64]), None);
     }
 }

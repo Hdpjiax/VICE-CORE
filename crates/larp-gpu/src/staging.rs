@@ -241,7 +241,9 @@ impl Want {
     pub(crate) fn make(self) -> Option<Made> {
         let host = host()?;
         let bytes = if self.own { self.len } else { ARENA };
-        let (buffer, data) = host.upload_buffer(crate::hostmem::Pool::Upload, bytes)?;
+        // Card-mapped (ReBAR) under Wine within the placeable budget,
+        // upload memory otherwise (`Host::staging_buffer`).
+        let (buffer, data) = host.staging_buffer(crate::hostmem::Pool::Upload, bytes)?;
         if !self.own {
             let name = self.name;
             crate::host::name(&buffer, || name.into());

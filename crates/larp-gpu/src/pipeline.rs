@@ -64,6 +64,12 @@ pub(crate) struct Shader {
     translated: OnceLock<Option<Translated>>,
     /// A pixel program's quad mask variant ([`Shader::quad_translated`]).
     quad: OnceLock<Option<Translated>>,
+    /// The original translation, retained once if a replacement's PSO is
+    /// refused (`host::HostPipeline::new`'s fallback).
+    unreplaced: OnceLock<Option<Translated>>,
+    /// The original quad mask translation, when that variant needs the
+    /// same fallback.
+    unreplaced_quad: OnceLock<Option<Translated>>,
 }
 
 impl std::fmt::Debug for Shader {
@@ -112,6 +118,8 @@ fn shader_hashed(stage: &'static str, bytes: &[u8], full: blake3::Hash) -> Arc<S
                 container: Arc::from(bytes),
                 translated: OnceLock::new(),
                 quad: OnceLock::new(),
+                unreplaced: OnceLock::new(),
+                unreplaced_quad: OnceLock::new(),
             })
         })
         .clone()
@@ -182,6 +190,23 @@ impl Shader {
                         t.replaced = applied.is_some();
                         if without && applied.is_none() {
                             done = Err("it does not translate, and its replacement was refused".to_owned());
+                        } else if applied.is_some()
+                            && uses_native_16bit(&t.host.dxil)
+                            && native_16bit_ops() == Some(false)
+                        {
+                            // Refused here, before any PSO is made from it:
+                            // the translation runs in its place. A program
+                            // that does not translate has nothing to run.
+                            tracing::warn!(
+                                stage = self.stage,
+                                hash = %self.hash,
+                                "shader replacement: uses native 16-bit types (float16_t) and the host device has no native 16-bit shader operations, the translation is used"
+                            );
+                            done = if without {
+                                Err("its replacement uses native 16-bit types the host device cannot run, and it does not translate".to_owned())
+                            } else {
+                                translate(&self.container, false)
+                            };
                         }
                     }
                     Err(_) => crate::shader_replace::untranslated(&self.hash, self.stage),
@@ -315,6 +340,59 @@ impl Shader {
             },
         )
     }
+    /// The original translation without any replacement, made on first
+    /// use and kept: what a pipeline falls back to when the host refuses
+    /// its PSO with the replacement (`host::HostPipeline::new`). With
+    /// `quad`, the quad mask variant's.
+    pub(crate) fn translate_unreplaced(&self, quad: bool) -> Option<&Translated> {
+        let cell = if quad { &self.unreplaced_quad } else { &self.unreplaced };
+        timed(cell, || {
+            let zone = larp_tracy::zone!("shader translation (PSO fallback)", "{} {}", self.stage, self.hash);
+            let done = translate(&self.container, quad);
+            drop(zone);
+            match done {
+                Ok(t) => {
+                    KEPT[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    KEPT[3].fetch_add(t.host.dxil.len() as u64, std::sync::atomic::Ordering::Relaxed);
+                    Some(t)
+                }
+                Err(error) => {
+                    tracing::warn!(stage = self.stage, hash = %self.hash, %error, "shader fallback translation: does not translate");
+                    None
+                }
+            }
+        })
+    }
+}
+
+/// `SFI0`'s feature bit for native 16-bit (low precision) types, which dxc
+/// sets for a program compiled with `-enable-16bit-types` that uses them
+/// (`float16_t`, `uint16_t`).
+const SFI0_NATIVE_LOW_PRECISION: u64 = 1 << 18;
+
+/// Whether an `SFI0` part's feature bits say native 16-bit types.
+fn sfi0_uses_native_16bit(data: &[u8]) -> bool {
+    data.get(..8)
+        .is_some_and(|b| u64::from_le_bytes(b.try_into().expect("8 bytes")) & SFI0_NATIVE_LOW_PRECISION != 0)
+}
+
+/// Whether the DXIL container `dxil` uses native 16-bit types, which only
+/// a device with native 16-bit shader operations runs.
+fn uses_native_16bit(dxil: &[u8]) -> bool {
+    larp_shader::Container::parse(dxil)
+        .ok()
+        .and_then(|c| c.part(larp_shader::FourCC::SFI0).map(|p| sfi0_uses_native_16bit(p.data)))
+        .unwrap_or(false)
+}
+
+/// Whether the host device runs native 16-bit shader operations: `None`
+/// before the host device is made, or when the query failed. An unknown
+/// answer refuses nothing: the PSO's creation is then the test (and its
+/// fallback, `host::HostPipeline::new`).
+fn native_16bit_ops() -> Option<bool> {
+    static OPS: OnceLock<Option<bool>> = OnceLock::new();
+    let host = crate::host::host_if_initialized()?;
+    *OPS.get_or_init(|| host::native_16bit_supported(&host.device))
 }
 
 /// The time taken to have a shader's translation (or its quad mask
@@ -365,8 +443,15 @@ fn depth_first(container: &[u8]) -> bool {
 /// The pixel stage of the quad mask variant of a pipeline that has none, for
 /// its first stage `first` (`larp_shader::emit::quad_mask_ps`): it reads
 /// nothing of the title's and stores nothing.
-pub(crate) fn quad_mask_stage(first: &Shader) -> Option<Arc<Shader>> {
-    let host = match larp_shader::emit::quad_mask_ps(&first.translated()?.host.dxil) {
+pub(crate) fn quad_mask_stage(first: &Shader, unreplaced: bool) -> Option<Arc<Shader>> {
+    // With `unreplaced`, the synthetic stage matches the first stage's
+    // fallback translation, not its refused replacement.
+    let first_dxil = if unreplaced {
+        &first.translate_unreplaced(false)?.host.dxil
+    } else {
+        &first.translated()?.host.dxil
+    };
+    let host = match larp_shader::emit::quad_mask_ps(first_dxil) {
         Ok(host) => host,
         Err(e) => {
             tracing::warn!(first = %first.hash, error = %e, "quad mask variant: no pixel stage made");
@@ -390,6 +475,8 @@ pub(crate) fn quad_mask_stage(first: &Shader) -> Option<Arc<Shader>> {
         container: Arc::from([]),
         translated,
         quad: OnceLock::new(),
+        unreplaced: OnceLock::new(),
+        unreplaced_quad: OnceLock::new(),
     }))
 }
 
@@ -588,6 +675,19 @@ pub(crate) fn host_pipeline<'a>(this: This) -> Option<&'a host::HostPipeline> {
         return None;
     }
     make::ready(&pipeline(this).host)
+}
+
+/// Non-blocking peek of a title pipeline's host pipeline: `Some` only if
+/// it is already made, without queuing, waiting, or advancing drop
+/// tracking. For read-only probes, so one draw never invokes
+/// [`host_pipeline`] twice before it prepares. (Its use in draw probes is
+/// a later delivery; this is the API.)
+#[allow(dead_code)] // until the draw probes use it (later delivery)
+pub(crate) fn peek_host_pipeline<'a>(this: This) -> Option<&'a host::HostPipeline> {
+    if this.is_null() {
+        return None;
+    }
+    make::peek(&pipeline(this).host)
 }
 
 /// The quad mask variant of a title pipeline's host pipeline: its pixel
@@ -1016,9 +1116,21 @@ pub fn render_phases_hooked() {
     make::render_phases_hooked();
 }
 
-/// Before the host device is made (`blobs::prepare_host`).
+/// Whether pipeline blobs are kept on disk, as `blobs` reads
+/// `LARP_PIPELINE_BLOBS` (`0` or `off` turns them off; unset or any other
+/// value keeps them). Kept in step with `blobs::blobs_switch`.
+fn blobs_kept(value: Option<&str>) -> bool {
+    !matches!(value.map(str::trim), Some("0" | "off"))
+}
+
+/// Before the host device is made (`blobs::prepare_host`): vkd3d-proton's
+/// `pipeline_library_app_cache` is asked for only when the blobs it would
+/// fill are actually kept; with blobs off it would only take vkd3d's own
+/// cache away for nothing.
 pub(crate) fn prepare_host() {
-    blobs::prepare_host();
+    if blobs_kept(std::env::var("LARP_PIPELINE_BLOBS").ok().as_deref()) {
+        blobs::prepare_host();
+    }
 }
 
 /// At the end of a run: the pipelines' blobs still queued are written
@@ -1100,7 +1212,10 @@ pub(crate) fn live_quads_report() {
 
 #[cfg(test)]
 mod stream_tests {
-    use super::{subobject_data_size, subobject_end};
+    use super::{
+        SFI0_NATIVE_LOW_PRECISION, blobs_kept, sfi0_uses_native_16bit, subobject_data_size,
+        subobject_end, uses_native_16bit,
+    };
 
     #[test]
     fn stream_subobject_bounds_allow_only_missing_final_padding() {
@@ -1130,5 +1245,25 @@ mod stream_tests {
         // Checked arithmetic still rejects wrapped offsets and ends.
         assert_eq!(subobject_end(usize::MAX, 8, 4, usize::MAX), None);
         assert_eq!(subobject_end(usize::MAX - 3, 8, 4, usize::MAX), None);
+    }
+
+    #[test]
+    fn native_16bit_is_read_from_the_sfi0_feature_bits() {
+        let flags = |v: u64| v.to_le_bytes();
+        assert!(sfi0_uses_native_16bit(&flags(SFI0_NATIVE_LOW_PRECISION)));
+        assert!(sfi0_uses_native_16bit(&flags(SFI0_NATIVE_LOW_PRECISION | 0xff)));
+        assert!(!sfi0_uses_native_16bit(&flags(0)));
+        assert!(!sfi0_uses_native_16bit(&flags(1 << 17)));
+        assert!(!sfi0_uses_native_16bit(&[]));
+        assert!(!uses_native_16bit(b"not a container"));
+    }
+
+    #[test]
+    fn the_vkd3d_app_cache_is_asked_for_only_with_blobs_kept() {
+        assert!(blobs_kept(None));
+        assert!(blobs_kept(Some("1")));
+        assert!(blobs_kept(Some("on")));
+        assert!(!blobs_kept(Some("0")));
+        assert!(!blobs_kept(Some(" off ")));
     }
 }

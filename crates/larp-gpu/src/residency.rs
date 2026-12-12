@@ -105,6 +105,26 @@ pub(crate) fn enabled() -> bool {
     })
 }
 
+/// Whether the shared alias pool's heaps (`crate::poolheap`, cards with a
+/// budget under 10 GiB) are tagged [`Priority::Critical`], as the committed
+/// render targets and depth buffers they stand for are
+/// (`LARP_RESIDENCY_ALIAS_POOL`, default on, `0` turns it off; needs
+/// `LARP_RESIDENCY_PRIORITY` on).
+///
+/// Left at the default priority, that heap (about 0.5 GiB of every pass's
+/// targets) ranks under the card buffer heaps and is what the system moves
+/// to the PC's memory when a new heap needs room: upstream measured on an
+/// 8 GB card 25.9 fps falling to 7.7 without it, and only to 18-20 fps
+/// with it.
+pub(crate) fn alias_pool() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = enabled() && flag_on(std::env::var_os("LARP_RESIDENCY_ALIAS_POOL").as_deref());
+        tracing::info!(on, "residency: the shared alias pool's heaps at the render targets' priority (LARP_RESIDENCY_ALIAS_POOL)");
+        on
+    })
+}
+
 /// Classifies a committed texture's `D3D12_RESOURCE_FLAGS` bitmask into a
 /// residency tier, or `None` to leave read-only/streamed textures at WDDM's
 /// default `NORMAL` priority.
@@ -217,6 +237,18 @@ mod tests {
         assert!(flag_on(Some(OsStr::new("true"))));
         for off in ["0", "off", "OFF", "false", "FALSE", "no", "NO", " 0 ", "off\r\n", "\tfalse "] {
             assert!(!flag_on(Some(OsStr::new(off))), "{off:?} should disable residency priorities");
+        }
+    }
+
+    #[test]
+    fn the_alias_pool_switch_is_on_unless_turned_off() {
+        // `alias_pool` reads LARP_RESIDENCY_ALIAS_POOL with `flag_on`: unset is on.
+        assert!(flag_on(None));
+        for on in ["", "1", "on", "ON", "true", "Yes", " 1 ", "on\r\n"] {
+            assert!(flag_on(Some(OsStr::new(on))), "{on:?} should keep the alias pool's priority");
+        }
+        for off in ["0", "off", "OFF", "false", "no", " 0 ", "0\r\n"] {
+            assert!(!flag_on(Some(OsStr::new(off))), "{off:?} should leave the alias pool's priority alone");
         }
     }
 

@@ -178,6 +178,74 @@ pub(crate) fn texture(
     Some(unsafe { ID3D12Resource::from_raw(texture) })
 }
 
+/// Whether the title's texture objects that would be committed are placed
+/// in the pools' heaps instead: `LARP_TITLE_TEXTURES_IN_HEAPS` (opt-in,
+/// [`larp_core::switch::on`]), and only under Wine, where vkd3d-proton
+/// frees a committed texture's chunk with its last texture and a late read
+/// of the title's then finds freed memory. A piece of a heap here goes back
+/// to the allocator instead, and the heap stays while any other texture has
+/// a piece of it. On native Windows the switch is ignored: committed, as
+/// before.
+///
+/// The gate is ready; the placing itself is not in this block: it needs a
+/// piece/attach entry in `d3d12ma/shim.cpp` (the allocator's allocation
+/// handed to the caller, to place a `D3D12_RESOURCE_DESC1` texture with its
+/// castable formats in it and give the piece to the texture) and the caller
+/// in `crate::resource` `host_texture`, neither of which this block may
+/// touch. Until then nothing calls this and title textures stay committed
+/// either way.
+#[allow(dead_code)] // gate ready: shim piece/attach + `crate::resource` caller pending
+pub(crate) fn title_textures_in_heaps() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let asked = larp_core::switch::on("LARP_TITLE_TEXTURES_IN_HEAPS");
+        let on = title_heaps_on(asked, crate::host::on_wine());
+        if asked {
+            tracing::info!(
+                on,
+                wine = crate::host::on_wine(),
+                "title textures: texture objects (not targets) placed in the layer's heaps that stay, not \
+                 committed (LARP_TITLE_TEXTURES_IN_HEAPS; under Wine only)"
+            );
+        }
+        on
+    })
+}
+
+/// [`title_textures_in_heaps`]' rule by its parts, for its test.
+fn title_heaps_on(asked: bool, wine: bool) -> bool {
+    asked && wine
+}
+
+/// Whether a texture of `size` on `alignment` (as the device answered) can
+/// be a piece of a heap of `block` bytes, the pools' heap size this run
+/// ([`block_bytes`]); larger ones stay committed. For the placing above.
+#[allow(dead_code)] // gate ready: shim piece/attach + `crate::resource` caller pending
+fn fits_a_heap(size: u64, alignment: u64, block: u64) -> bool {
+    size != u64::MAX && alignment != 0 && size <= block
+}
+
+#[cfg(test)]
+mod title_heaps_tests {
+    use super::{fits_a_heap, title_heaps_on};
+
+    #[test]
+    fn title_textures_in_heaps_is_opt_in_and_wine_only() {
+        assert!(title_heaps_on(true, true));
+        assert!(!title_heaps_on(true, false), "native Windows: committed");
+        assert!(!title_heaps_on(false, true), "default off");
+        assert!(!title_heaps_on(false, false));
+    }
+
+    #[test]
+    fn a_piece_fits_a_heap_only_within_its_block() {
+        assert!(fits_a_heap(16 << 20, 64 << 10, 16 << 20));
+        assert!(!fits_a_heap((16 << 20) + 1, 64 << 10, 16 << 20));
+        assert!(!fits_a_heap(u64::MAX, 64 << 10, 16 << 20), "no size answered");
+        assert!(!fits_a_heap(4096, 0, 16 << 20), "no alignment answered");
+    }
+}
+
 /// The bytes of the heaps on the card and, of them, those in pieces taken
 /// (the allocator's own counts); `None` before the first texture. A piece
 /// given back is free space of its heap, for the next texture: the heap

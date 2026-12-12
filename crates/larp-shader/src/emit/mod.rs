@@ -173,7 +173,8 @@ pub fn loop_limit() -> u32 {
 pub fn loop_report() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        cfg!(feature = "diagnostics") && std::env::var_os("LARP_LOOP_REPORT").is_some_and(|v| v != "0")
+        cfg!(feature = "diagnostics")
+            && loop_report_enabled(std::env::var_os("LARP_LOOP_REPORT").as_deref())
     })
 }
 
@@ -198,14 +199,38 @@ fn on_wine() -> bool {
     })
 }
 
-/// A translator switch that is on by default on Windows and off under Wine (vkd3d-proton):
-/// `1` turns it on, `0` off, anything else (or unset) leaves the default.
+/// Whether the translator switches made for AMD's Windows driver alone are on by default
+/// on native Windows: `LARP_LOOP_EXIT` and `LARP_JOIN_EDGES` (every vendor),
+/// `LARP_HEAP_FIRST_LANE` and `LARP_NO_LIVE_QUADS` (AMD cards). Kept `true` in VICE-CORE,
+/// deliberately: this fork targets 6-12 GB AMD cards and keeps upstream's measured AMD
+/// defaults aggressive, where upstream now defaults them off. Each switch still turns
+/// off when asked for (`0`). Under Wine they are off by default either way.
+pub const WINDOWS_AMD_DEFAULTS: bool = true;
+
+/// A translator switch that is on by default on Windows where [`WINDOWS_AMD_DEFAULTS`] says
+/// so, and off under Wine (vkd3d-proton): `1` turns it on, `0` off, anything else (or
+/// unset) leaves the default.
 fn windows_switch(name: &str) -> bool {
-    match std::env::var(name).ok().as_deref().map(str::trim) {
+    windows_switch_for(std::env::var(name).ok().as_deref(), on_wine())
+}
+
+/// [`windows_switch`] of a value already read, under Wine or not.
+fn windows_switch_for(value: Option<&str>, on_wine: bool) -> bool {
+    match value.map(str::trim) {
         Some("1") => true,
         Some("0") => false,
-        _ => !on_wine(),
+        _ => WINDOWS_AMD_DEFAULTS && !on_wine,
     }
+}
+
+/// Whether `LARP_LOOP_REPORT`'s value `value` enables the report: any set
+/// value other than `0` (the documented literal) once its surrounding
+/// whitespace is gone -- which cmd keeps, so `set LARP_LOOP_REPORT=0 && ...`
+/// stores `"0 "` and must still disable. A value that is not text is not
+/// the literal `0` either, so it enables, as any other set value does;
+/// unset does not.
+fn loop_report_enabled(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|v| v.to_str().is_none_or(|s| s.trim() != "0"))
 }
 
 /// `LARP_LOOP_EXIT`: a loop whose back edge is a block of its own (a latch reached from one
@@ -241,7 +266,7 @@ pub fn join_edges() -> bool {
 /// is exact, so the switch is for telling a translator fault from a
 /// clean-up fault, and for measuring what the clean-up is worth.
 /// `LARP_SHADER_OPT`:
-/// - unset: every pass.
+/// - unset: the default passes (127).
 /// - `0`: none (the module as the lowering made it).
 /// - a number (decimal or `0x` hex): those passes; 1 dead code, 2 constants
 ///   and identities, 4 one instruction for one value, 8 what a branch taken
@@ -249,7 +274,9 @@ pub fn join_edges() -> bool {
 ///   32 a first-lane read of two host waves without the round that asks
 ///   which half has a lane (where every lane has one).
 ///   64 one read for one place of a buffer the program cannot change,
-///   over the blocks above it.
+///   over the blocks above it. Opt-in only, never in the default:
+///   128 hoist uniform heap handles above loops/branches,
+///   512 guarded backward demand propagation.
 ///
 /// Part of the translation: the shader cache keys on it (`larp-gpu`'s
 /// does).
@@ -273,8 +300,8 @@ pub fn defer_pixel_discards() -> bool {
     })
 }
 
-/// `LARP_SHADER_OPT`'s value; every pass when it is unset or
-/// unreadable.
+/// `LARP_SHADER_OPT`'s value; the default passes when it is unset or
+/// unreadable, masked to the known bits (hoist/guarded stay opt-in).
 fn parse_shader_opt(value: Option<&str>) -> u32 {
     let parsed = value
         .map(str::trim)
@@ -282,7 +309,7 @@ fn parse_shader_opt(value: Option<&str>) -> u32 {
             Some(hex) => u32::from_str_radix(hex, 16).ok(),
             None => v.parse().ok(),
         });
-    parsed.map_or(bitcode::opt::ALL, |n| n & bitcode::opt::ALL)
+    parsed.map_or(bitcode::opt::DEFAULT, |n| n & bitcode::opt::KNOWN)
 }
 
 /// `LARP_SHADER_LOOP_LIMIT`'s value; the default when it is unset,
@@ -648,7 +675,13 @@ pub fn no_live_quads_key() -> Option<String> {
 /// quad partners of killed lanes undefined derivatives (rainbow glass and lamps on an RX 9070 XT
 /// under Proton). As `LARP_LOOP_EXIT` and `LARP_JOIN_EDGES`, measured on Windows only.
 fn live_quads_host() -> bool {
-    lower::host_is_amd() && !on_wine()
+    live_quads_host_for(lower::host_is_amd(), on_wine())
+}
+
+/// [`live_quads_host`] of a host by its vendor, under Wine or not: the AMD
+/// Windows default is [`WINDOWS_AMD_DEFAULTS`] (on in VICE-CORE).
+fn live_quads_host_for(is_amd: bool, on_wine: bool) -> bool {
+    WINDOWS_AMD_DEFAULTS && is_amd && !on_wine
 }
 
 /// [`translate`] with every pixel program's killed lanes leaving at the kill, whatever
@@ -887,8 +920,15 @@ fn emit_forms(
                 return again.map(|(shader, _)| shader);
             }
         }
-        let forms = [form(ir::without_early_outs(p)), form(ir::without_skips(p, false))];
-        for f in &forms {
+        // (each made where it is first tried: a program the first form takes never makes the
+        // second; `form` reads nothing the lowering of the first changes)
+        let mut forms = [None, None];
+        for (n, f) in forms.iter_mut().enumerate() {
+            *f = form(if n == 0 {
+                ir::without_early_outs(p)
+            } else {
+                ir::without_skips(p, false)
+            });
             if let Some((p, st, io, res)) = f {
                 let again = emit_program(c, native, p, st, io, res);
                 if done(&again) {
@@ -1123,13 +1163,19 @@ fn widen_with(
     };
     // (a first round with no branch wide is `structure(p)`: the caller's, when it has it)
     let mut first = first.filter(|_| !per_lane_resources && wide.is_empty());
+    // `io::raise` of `p` (no branch made wide changes it), raised where the first round
+    // without the caller's asks for it and kept for every round after.
+    let mut raised: Option<io::Io> = None;
     loop {
-        let (made_st, made_io, tracked);
+        let (made_st, tracked);
         let (st, io, res) = match first.take() {
             Some(f) => f,
             None => {
                 made_st = structure::structure_wide(p, &wide)?;
-                made_io = io::raise(p, native)?;
+                if raised.is_none() {
+                    raised = Some(io::raise(p, native)?);
+                }
+                let made_io = raised.as_ref().expect("raised above");
                 let res = match &per_lane {
                     Some(res) => res,
                     None => {
@@ -1137,7 +1183,7 @@ fn widen_with(
                         &tracked
                     }
                 };
-                (&made_st, &made_io, res)
+                (&made_st, made_io, res)
             }
         };
         lower::take_needs();
@@ -1485,6 +1531,52 @@ fn signature(part: &[u8]) -> Result<Vec<container::SigElement>, ShaderError> {
         });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod windows_amd_default_tests {
+    use super::{live_quads_host_for, loop_report_enabled, windows_switch_for};
+    use std::ffi::OsStr;
+
+    /// VICE-CORE keeps the AMD Windows translator defaults on (upstream
+    /// defaults them off): an unset switch is on off Wine, `1`/`0` still
+    /// say otherwise, and `LARP_NO_LIVE_QUADS` takes an AMD host by default.
+    #[test]
+    fn amd_windows_defaults_are_on() {
+        assert!(super::WINDOWS_AMD_DEFAULTS);
+        assert!(windows_switch_for(None, false));
+        assert!(windows_switch_for(Some(" "), false));
+        assert!(windows_switch_for(Some("1"), true));
+        assert!(!windows_switch_for(Some("0"), false));
+        assert!(!windows_switch_for(None, true));
+        assert!(live_quads_host_for(true, false));
+        assert!(!live_quads_host_for(true, true));
+        assert!(!live_quads_host_for(false, false));
+    }
+
+    #[test]
+    fn loop_report_is_disabled_only_by_trimmed_zero() {
+        assert!(!loop_report_enabled(None), "unset");
+        for value in ["0", "0 ", " 0", " 0\r"] {
+            assert!(
+                !loop_report_enabled(Some(OsStr::new(value))),
+                "{value:?} should disable the loop report"
+            );
+        }
+        for value in ["1", "", "00", "0 0", "off"] {
+            assert!(
+                loop_report_enabled(Some(OsStr::new(value))),
+                "{value:?} should enable the loop report"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn loop_report_is_enabled_by_a_value_that_is_not_utf8() {
+        use std::os::unix::ffi::OsStrExt;
+        assert!(loop_report_enabled(Some(OsStr::from_bytes(b"0\xFF"))));
+    }
 }
 
 #[cfg(test)]

@@ -2,7 +2,11 @@
 //!
 //! Adjusts `When::Now` rendering budget hints (`level: 0..=3`) with smooth
 //! hysteresis so GPU/CPU spikes are absorbed without triggering `frame_reset`
-//! or corrupting textures.
+//! or corrupting textures. It is a consumer of the unified pressure level
+//! (`crate::pressure`, which also carries the streaming pressure by band),
+//! not a second owner of it: reclaim under memory pressure stays with the
+//! pressure consumers (`mips`, `staging`, shadow idle, pipeline retention),
+//! and this module only trims by frame time.
 
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering::Relaxed};
 

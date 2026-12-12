@@ -197,6 +197,19 @@ static REFUSED: [AtomicU64; CLASSES] = [const { AtomicU64::new(0) }; CLASSES];
 static MAPS: [AtomicU64; CLASSES] = [const { AtomicU64::new(0) }; CLASSES];
 static UNMAPS: [AtomicU64; CLASSES] = [const { AtomicU64::new(0) }; CLASSES];
 
+/// Whether `LARP_WINE_NO_SPARSE`'s value `value` asks for no reserved
+/// buffers: any value other than `0` (the only off word this variable
+/// documents) once its surrounding whitespace is gone -- which cmd keeps,
+/// so `set LARP_WINE_NO_SPARSE=0 && ...` stores `"0 "` and must still undo
+/// the workaround. `None` (unset, or not text) is the caller's `default`
+/// ([`crate::host::wine_no_sparse_default`]: Wine, except on an AMD card).
+fn wine_no_sparse(value: Option<&str>, default: bool) -> bool {
+    match value {
+        Some(v) => v.trim() != "0",
+        None => default,
+    }
+}
+
 /// The device's tiled resources tier (0 where it is not known).
 fn tier(device: &ID3D12Device) -> i32 {
     let known = TIER.load(Ordering::Relaxed);
@@ -213,16 +226,21 @@ fn tier(device: &ID3D12Device) -> i32 {
     // capture: a replay builds the structures again in buffers it maps itself, and one of a
     // capture with reserved buffers stopped the card in a structure build (NVIDIA Nsight
     // Graphics 2026.4 under Proton; whether the mappings are why is not shown).
-    // `LARP_WINE_NO_SPARSE` (on by default under Wine; `=0` turns it off): no reserved
+    // `LARP_WINE_NO_SPARSE` (on by default under Wine, except on an AMD
+    // card whose sparse path is the one measured working
+    // ([`crate::host::wine_no_sparse_default`]); `=0` turns it off): no reserved
     // buffers. A session on an RTX 5070 Ti (driver 620.73, Proton + vkd3d) ended with the
     // whole PC down, the kernel saying `intermapRegisterDmaMapping: Failed to insert new
     // mapping node` and `gpu_vaspace.c:1846/4155` asserts: the GPU virtual address space
     // map/unmap paths that vkd3d's sparse binding (UpdateTileMappings -> vkQueueBindSparse)
     // drives at every chunk map/unmap. Whole buffers take no such path.
-    let no_sparse = match std::env::var("LARP_WINE_NO_SPARSE") {
-        Ok(v) => v != "0",
-        Err(_) => crate::host::on_wine(),
-    };
+    let no_sparse = wine_no_sparse(
+        std::env::var("LARP_WINE_NO_SPARSE").ok().as_deref(),
+        crate::host::wine_no_sparse_default(),
+    );
+    // Read `LARP_RT_WHOLE` before either early return below, so an unknown
+    // word is warned of even where the buffers are whole anyway.
+    let rt_whole = larp_core::switch::on("LARP_RT_WHOLE");
     if tier >= D3D12_TILED_RESOURCES_TIER_1.0 && no_sparse {
         tracing::warn!(
             tier,
@@ -233,7 +251,7 @@ fn tier(device: &ID3D12Device) -> i32 {
         TIER.store(tier, Ordering::Relaxed);
         return tier;
     }
-    if tier >= D3D12_TILED_RESOURCES_TIER_1.0 && larp_core::switch::on("LARP_RT_WHOLE") {
+    if tier >= D3D12_TILED_RESOURCES_TIER_1.0 && rt_whole {
         tracing::info!(
             tier,
             "LARP_RT_WHOLE: ray tracing's structure memory and positions' pool are made whole although the host \
@@ -294,10 +312,17 @@ fn span_chunks(width: u64, chunk: u64, at: u64, len: u64) -> Option<(u32, u32)> 
 impl Sparse {
     /// A reserved buffer of `size` bytes (on `chunk`, whole tiles) starting in `state`, with
     /// unordered access, nothing mapped. `None` below the tiled resources tier its class needs
-    /// ([`Class::tier`]) or where it cannot be made (said once): the caller makes the buffer
-    /// whole.
+    /// ([`Class::tier`]), for streamed geometry on a card that commits it whole
+    /// ([`crate::host::Host::geometry_whole`]), or where it cannot be made (said once): the
+    /// caller makes the buffer whole.
     pub(crate) fn new(size: u64, chunk: u64, state: D3D12_RESOURCE_STATES, class: Class) -> Option<Arc<Sparse>> {
         let host = crate::host::host()?;
+        // Streamed geometry committed whole where VRAM allows: each
+        // `UpdateTileMappings` on the graphics queue stalls the copy queue
+        // (`Host::copies_behind_tiles`), the streaming hitch this avoids.
+        if class == Class::Geometry && host.geometry_whole() {
+            return None;
+        }
         if tier(&host.device) < class.tier() || chunk == 0 || !chunk.is_multiple_of(TILE) {
             return None;
         }
@@ -640,7 +665,21 @@ pub(crate) fn counts(class: Class) -> Counts {
 
 #[cfg(test)]
 mod span_tests {
-    use super::{round_up_to_chunk, span_chunks};
+    use super::{round_up_to_chunk, span_chunks, wine_no_sparse};
+
+    #[test]
+    fn wine_no_sparse_is_off_only_for_trimmed_zero() {
+        assert!(wine_no_sparse(None, true), "unset, Wine default on");
+        assert!(!wine_no_sparse(None, false), "unset, AMD/native default off");
+        for value in ["0", "0 ", " 0", " 0\r"] {
+            assert!(!wine_no_sparse(Some(value), true), "{value:?}");
+            assert!(!wine_no_sparse(Some(value), false), "{value:?}");
+        }
+        // `0` is the only off word: any other set value asks for whole.
+        for value in ["1", "", "00", "off"] {
+            assert!(wine_no_sparse(Some(value), false), "{value:?}");
+        }
+    }
 
     #[test]
     fn rounds_nonempty_width_without_overflow() {

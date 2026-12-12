@@ -458,9 +458,11 @@ struct Scheduler {
     finished: Condvar,
 }
 
-/// Priority weights per class (low, normal, high and real-time), as the
-/// console's: about 10x per level, counted against request sizes.
-const COST: [u64; 3] = [100, 10, 1];
+/// The console's queue priorities: low, normal, high and real-time.
+const PRIORITY_CLASSES: usize = 4;
+/// Priority weights per class, as the console's: about 10x per level,
+/// counted against request sizes.
+const COST: [u64; PRIORITY_CLASSES] = [1000, 100, 10, 1];
 /// The console's default staging buffer.
 const STAGING: u64 = 32 << 20;
 /// Maximum smaller requests that may bypass a blocked minimum-virtual-time
@@ -490,9 +492,9 @@ struct Lanes {
     /// Weighted round robin: each class's virtual time (bytes × cost), and
     /// the time of the last start; within a class, the lane clock of the
     /// last start.
-    clock: [u64; 3],
+    clock: [u64; PRIORITY_CLASSES],
     now: u64,
-    lane_now: [u64; 3],
+    lane_now: [u64; PRIORITY_CLASSES],
 }
 
 /// A queue's requests in the scheduler.
@@ -563,6 +565,11 @@ fn total_ram_gib() -> Option<u64> {
 /// on high-core-count, 16–32 GiB PCs while workers run at
 /// `THREAD_PRIORITY_BELOW_NORMAL`. Explicit `LARP_DSTORAGE_WORKERS` /
 /// `DARNER_DSTORAGE_WORKERS` stays uncapped by RAM (`clamp(1, 64)`).
+/// On a UMA host the default is also capped at [`UMA_WORKER_CAP`]: the
+/// card's memory is the system's, so decompression workers compete with
+/// the GPU for the same bandwidth (upstream caps by its UMA detection;
+/// this fork has none yet — that is phase 10 — so until then the
+/// launch says it with `LARP_UMA=1`, as in `larp_gpu::cardmem`).
 fn memory_cap(ram_gib: Option<u64>) -> usize {
     match ram_gib {
         Some(gb) if gb <= 16 => 4,
@@ -574,8 +581,23 @@ fn memory_cap(ram_gib: Option<u64>) -> usize {
     }
 }
 
-fn dstorage_workers_for(ram_gib: Option<u64>, parallelism: usize) -> usize {
-    parallelism.max(1).min(memory_cap(ram_gib))
+/// Default workers on a UMA host, whatever the RAM tier says.
+const UMA_WORKER_CAP: usize = 4;
+
+fn dstorage_workers_for(ram_gib: Option<u64>, parallelism: usize, uma: bool) -> usize {
+    let capped = parallelism.max(1).min(memory_cap(ram_gib));
+    if uma { capped.min(UMA_WORKER_CAP) } else { capped }
+}
+
+/// Whether the launch said this is a UMA host (`LARP_UMA=1`, also
+/// `true`/`on`/`yes`, as `larp_gpu::cardmem` reads it). Interim until
+/// phase 10's detection; read once, when the workers start.
+fn uma_asked() -> bool {
+    uma_asked_value(std::env::var("LARP_UMA").ok().as_deref())
+}
+
+fn uma_asked_value(raw: Option<&str>) -> bool {
+    raw.is_some_and(|v| matches!(v.trim(), "1" | "true" | "on" | "yes"))
 }
 
 /// The scheduler, with its workers started on first use; `None` if not
@@ -595,9 +617,9 @@ fn scheduler() -> Option<&'static Scheduler> {
                     staging: staging_override().unwrap_or(STAGING),
                     starved: false,
                     blocked: None,
-                    clock: [0; 3],
+                    clock: [0; PRIORITY_CLASSES],
                     now: 0,
-                    lane_now: [0; 3],
+                    lane_now: [0; PRIORITY_CLASSES],
                 }),
                 work: Condvar::new(),
                 finished: Condvar::new(),
@@ -606,7 +628,7 @@ fn scheduler() -> Option<&'static Scheduler> {
         .as_ref()?;
     STARTED.call_once(|| {
         let parallelism = std::thread::available_parallelism().map_or(4, |n| n.get());
-        let default_workers = dstorage_workers_for(total_ram_gib(), parallelism);
+        let default_workers = dstorage_workers_for(total_ram_gib(), parallelism, uma_asked());
         let workers = std::env::var("LARP_DSTORAGE_WORKERS")
             .or_else(|_| std::env::var("DARNER_DSTORAGE_WORKERS"))
             .ok()
@@ -852,7 +874,7 @@ impl Lanes {
 impl Lane {
     fn new(priority: i8, capacity: u16) -> Lane {
         Lane {
-            class: priority.clamp(-1, 1).wrapping_add(1) as usize,
+            class: priority.clamp(-1, 2).wrapping_add(1) as usize,
             capacity: usize::from(capacity),
             clock: 0,
             unsubmitted: Vec::new(),
@@ -1221,9 +1243,7 @@ fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRES
         // Opening title pages before file I/O leaves them exposed throughout
         // the disk wait, and reports a write even if no bytes could be read.
         let bytes = if options & MEMORY_SOURCE == 0 {
-            let mut data = vec![0; size];
-            read_into(request, &mut data).map_err(|hr| fail(hr, "reading the plain source"))?;
-            Some(data)
+            Some(read_file_bytes(request).map_err(|hr| fail(hr, "reading the plain source"))?)
         } else { None };
         return stats::timed(Phase::Write, || {
             into_destination(request, into, size, |out| {
@@ -1403,9 +1423,40 @@ fn read_source(request: &Request) -> Result<Cow<'static, [u8]>, HRESULT> {
         let bytes = unsafe { std::slice::from_raw_parts(request.source.cast(), size) };
         return Ok(Cow::Borrowed(bytes));
     }
+    Ok(Cow::Owned(read_file_bytes(request)?))
+}
+
+/// Requests larger than this are checked against the file's length before
+/// allocating: a `metadata` call per request would tax the many small
+/// reads, and below this size the wasted allocation on a past-the-end
+/// request is bounded by the threshold itself.
+const EOF_PRECHECK_MIN: u32 = 1 << 20;
+
+/// Reads `request.source`'s file for `source_size` bytes at `offset`.
+///
+/// A large request past the end fails with [`END_OF_FILE`] instead of
+/// allocating the size it asked for (a title ask can be `u32::MAX`,
+/// 4 GiB) on the way to failing.
+fn read_file_bytes(request: &Request) -> Result<Vec<u8>, HRESULT> {
+    let size = request.source_size as usize;
+    if size == 0 {
+        return Ok(Vec::new());
+    }
+    if request.source_size > EOF_PRECHECK_MIN {
+        // SAFETY: a file object we created; the title keeps it open.
+        let state = &unsafe { &*request.source.cast::<Instance<File>>() }.state;
+        let file_len = state.file.metadata().map_err(|error| from_win32(&error))?.len();
+        if request
+            .offset
+            .checked_add(u64::from(request.source_size))
+            .is_none_or(|end| end > file_len)
+        {
+            return Err(END_OF_FILE);
+        }
+    }
     let mut bytes = vec![0; size];
     read_into(request, &mut bytes)?;
-    Ok(Cow::Owned(bytes))
+    Ok(bytes)
 }
 
 /// Fills `out` (the source size) from the request's file or memory.
@@ -1703,24 +1754,85 @@ mod queue_tests {
         release(b);
     }
 
+    /// The console's four priorities are four classes: real-time (2) is
+    /// its own, not folded into high, and out-of-range values clamp.
+    #[test]
+    fn queue_priorities_map_to_four_classes() {
+        let class = |priority| Lane::new(priority, 8).class;
+        assert_eq!([class(-1), class(0), class(1), class(2)], [0, 1, 2, 3]);
+        assert_eq!(class(-128), 0);
+        assert_eq!(class(127), 3);
+        assert_eq!(COST, [1000, 100, 10, 1]);
+    }
+
+    /// A large request past the end of its file fails with `END_OF_FILE`
+    /// before allocating what it asked for; one in range reads, and a
+    /// small one still reads (and fails past the end) as before.
+    #[test]
+    fn large_reads_past_the_end_fail_before_allocating() {
+        let path = std::env::temp_dir().join(format!("larp-dstorage-eof-{}", std::process::id()));
+        let bytes = vec![0x5au8; (EOF_PRECHECK_MIN as usize) + 4];
+        std::fs::write(&path, &bytes).unwrap();
+        let state = File {
+            file: std::fs::File::open(&path).unwrap(),
+            readers: Mutex::new(Vec::new()),
+            no_readers: AtomicBool::new(false),
+            id: None,
+        };
+        let file = Instance::create(Object::new("dstorage file", &FILE_VTABLE), state);
+        let request = |offset, source_size| Request {
+            options: 0, destination: std::ptr::null_mut(), _page_offset: 0,
+            destination_size: source_size, source: file.cast_const(), offset,
+            source_size, intermediate_size: 0, tag: 0, name: std::ptr::null(),
+        };
+        // Past the end, and an offset that wraps: no allocation, END_OF_FILE.
+        assert_eq!(read_file_bytes(&request(4, EOF_PRECHECK_MIN + 4)), Err(END_OF_FILE));
+        assert_eq!(read_file_bytes(&request(u64::MAX - 8, EOF_PRECHECK_MIN + 4)), Err(END_OF_FILE));
+        // In range, large and small.
+        assert_eq!(read_file_bytes(&request(4, EOF_PRECHECK_MIN)).unwrap(), bytes[4..]);
+        assert_eq!(read_file_bytes(&request(0, 4)).unwrap(), bytes[..4]);
+        assert_eq!(read_file_bytes(&request(bytes.len() as u64, 4)), Err(END_OF_FILE));
+        release::<File>(file.cast());
+        std::fs::remove_file(&path).unwrap();
+    }
+
     #[test]
     fn dstorage_workers_are_capped_by_installed_memory() {
-        assert_eq!(dstorage_workers_for(Some(15), 16), 4);
-        assert_eq!(dstorage_workers_for(Some(16), 16), 4);
-        assert_eq!(dstorage_workers_for(Some(17), 16), 6);
-        assert_eq!(dstorage_workers_for(Some(23), 16), 6);
-        assert_eq!(dstorage_workers_for(Some(24), 16), 6);
-        assert_eq!(dstorage_workers_for(Some(25), 16), 12);
-        assert_eq!(dstorage_workers_for(Some(31), 24), 12);
-        assert_eq!(dstorage_workers_for(Some(32), 16), 12);
-        assert_eq!(dstorage_workers_for(Some(33), 32), 16);
-        assert_eq!(dstorage_workers_for(Some(63), 32), 16);
-        assert_eq!(dstorage_workers_for(Some(64), 32), 16);
-        assert_eq!(dstorage_workers_for(Some(65), 32), 24);
-        assert_eq!(dstorage_workers_for(Some(128), 32), 24);
-        assert_eq!(dstorage_workers_for(None, 12), 8);
-        assert_eq!(dstorage_workers_for(Some(32), 4), 4);
-        assert_eq!(dstorage_workers_for(Some(16), 0), 1);
+        assert_eq!(dstorage_workers_for(Some(15), 16, false), 4);
+        assert_eq!(dstorage_workers_for(Some(16), 16, false), 4);
+        assert_eq!(dstorage_workers_for(Some(17), 16, false), 6);
+        assert_eq!(dstorage_workers_for(Some(23), 16, false), 6);
+        assert_eq!(dstorage_workers_for(Some(24), 16, false), 6);
+        assert_eq!(dstorage_workers_for(Some(25), 16, false), 12);
+        assert_eq!(dstorage_workers_for(Some(31), 24, false), 12);
+        assert_eq!(dstorage_workers_for(Some(32), 16, false), 12);
+        assert_eq!(dstorage_workers_for(Some(33), 32, false), 16);
+        assert_eq!(dstorage_workers_for(Some(63), 32, false), 16);
+        assert_eq!(dstorage_workers_for(Some(64), 32, false), 16);
+        assert_eq!(dstorage_workers_for(Some(65), 32, false), 24);
+        assert_eq!(dstorage_workers_for(Some(128), 32, false), 24);
+        assert_eq!(dstorage_workers_for(None, 12, false), 8);
+        assert_eq!(dstorage_workers_for(Some(32), 4, false), 4);
+        assert_eq!(dstorage_workers_for(Some(16), 0, false), 1);
+    }
+
+    #[test]
+    fn dstorage_workers_are_capped_at_four_on_uma() {
+        // Every RAM tier above 4 comes down to the UMA cap; tiers and
+        // parallelism already at or under it are untouched.
+        assert_eq!(dstorage_workers_for(Some(128), 32, true), 4);
+        assert_eq!(dstorage_workers_for(Some(25), 16, true), 4);
+        assert_eq!(dstorage_workers_for(None, 12, true), 4);
+        assert_eq!(dstorage_workers_for(Some(16), 16, true), 4);
+        assert_eq!(dstorage_workers_for(Some(32), 2, true), 2);
+        assert_eq!(dstorage_workers_for(Some(32), 0, true), 1);
+        // The interim launch flag, read as cardmem reads it.
+        for yes in ["1", " 1 ", "true", "on", "yes"] {
+            assert!(uma_asked_value(Some(yes)), "{yes:?}");
+        }
+        for no in [None, Some(""), Some("0"), Some("false"), Some("TRUE")] {
+            assert!(!uma_asked_value(no), "{no:?}");
+        }
     }
 
     fn test_lanes(staging: u64) -> Lanes {
@@ -1733,9 +1845,9 @@ mod queue_tests {
             staging,
             starved: false,
             blocked: None,
-            clock: [0; 3],
+            clock: [0; PRIORITY_CLASSES],
             now: 0,
-            lane_now: [0; 3],
+            lane_now: [0; PRIORITY_CLASSES],
         }
     }
 

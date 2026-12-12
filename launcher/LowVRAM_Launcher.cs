@@ -33,7 +33,6 @@ namespace LowVramLauncher
         private readonly string optionsIniPath;
         private readonly string playLogPath;
         private readonly string gameDirFile;
-        private readonly string trainerPathFile;
 
         // Vice Carbon + Neon Cyan/Magenta/Gold palette
         private readonly Color BgDark = Color.FromArgb(9, 13, 22);
@@ -59,8 +58,8 @@ namespace LowVramLauncher
         private CheckBox chkKbDriving, chkInvertY, chkSkipIntro, chkSeriesS, chkPanelShown, chkRtDyn, chkRtHost, chkGovernor;
 
         // Portable Paths controls
-        private TextBox txtGameDir, txtTrainerPath;
-        private Label lblCheckLarp, lblCheckGame, lblCheckTrainer, lblCheckCache;
+        private TextBox txtGameDir;
+        private Label lblCheckLarp, lblCheckGame, lblCheckCache;
 
         // Telemetry labels & progress bars
         private Label lblFps, lblFrametime, lblGpuBusy, lblBottleneck, lblVram, lblRam, lblRtState, lblGpuUpload, lblStatus;
@@ -68,7 +67,7 @@ namespace LowVramLauncher
         private bool _isLoading = false;
         private Timer refreshTimer, launchAnimTimer;
         private int launchAnimStep = 0;
-        private PremiumButton btnLaunch, btnSaveOnly, btnTrainer;
+        private PremiumButton btnLaunch, btnSaveOnly;
 
         class PremiumButton : Control
         {
@@ -366,7 +365,6 @@ namespace LowVramLauncher
             optionsIniPath = Path.Combine(baseDir, "options.ini");
             playLogPath = Path.Combine(baseDir, "logs", "play.log");
             gameDirFile = Path.Combine(baseDir, "game-dir.txt");
-            trainerPathFile = Path.Combine(baseDir, "trainer-path.txt");
 
             Text = "VICE CORE  //  GTA VI Launcher";
             Size = new Size(1060, 720);
@@ -481,24 +479,10 @@ namespace LowVramLauncher
             };
             btnSaveOnly.Click += (s, e) => SaveAndLaunch(false);
 
-            btnTrainer = new PremiumButton
-            {
-                Text = "ViceTrainer Mod Menu",
-                Location = new Point(429, 15),
-                Size = new Size(185, 44),
-                Bg1 = Color.FromArgb(46, 22, 58),
-                Bg2 = Color.FromArgb(24, 20, 44),
-                BorderCol = AccentMagenta,
-                HoverBorder = Color.White,
-                ForeColor = Color.FromArgb(255, 148, 204),
-                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
-            };
-            btnTrainer.Click += (s, e) => LaunchTrainer();
-
             var btnFolder = new PremiumButton
             {
                 Text = "Carpeta Juego",
-                Location = new Point(626, 15),
+                Location = new Point(429, 15),
                 Size = new Size(140, 44),
                 Bg1 = Color.FromArgb(24, 34, 56),
                 Bg2 = Color.FromArgb(16, 23, 38),
@@ -519,7 +503,7 @@ namespace LowVramLauncher
                 Location = new Point(825, 14),
                 TextAlign = ContentAlignment.MiddleRight
             };
-            footer.Controls.AddRange(new Control[] { btnLaunch, btnSaveOnly, btnTrainer, btnFolder, lblStatus });
+            footer.Controls.AddRange(new Control[] { btnLaunch, btnSaveOnly, btnFolder, lblStatus });
             Controls.Add(footer);
 
             // Body Split: Left (Pages) + Right (Live Telemetry)
@@ -629,7 +613,7 @@ namespace LowVramLauncher
 
             var lblInfo = new Label
             {
-                Text = "Si copias esta carpeta a otra PC, selecciona aquí dónde está GTA VI y el Mod Menu:",
+                Text = "Si copias esta carpeta a otra PC, selecciona aquí dónde está GTA VI:",
                 ForeColor = TextDim,
                 Location = new Point(14, y),
                 Size = new Size(560, 22)
@@ -647,16 +631,6 @@ namespace LowVramLauncher
             p.Controls.Add(btnBrowseGame);
             y += 38;
 
-            // Trainer path picker
-            p.Controls.Add(new Label { Text = "Ejecutable del Mod Menu (ViceTrainer.exe):", ForeColor = TextWhite, Location = new Point(14, y), AutoSize = true });
-            y += 22;
-            txtTrainerPath = AddStyledTextBox(p, 14, y, 430);
-            var btnBrowseTrainer = MakeButton("📁 Buscar...", AccentGold, Color.Black, 110, 28);
-            btnBrowseTrainer.Location = new Point(452, y);
-            btnBrowseTrainer.Click += (s, e) => BrowseTrainerExe();
-            p.Controls.Add(btnBrowseTrainer);
-            y += 38;
-
             var btnAuto = MakeButton("🔍 Auto-Detectar Rutas en esta PC", CardBg, AccentCyan, 270, 34);
             btnAuto.Location = new Point(14, y);
             btnAuto.Click += (s, e) => { AutoDetectPaths(true); CheckPortableHealth(); };
@@ -666,7 +640,6 @@ namespace LowVramLauncher
             AddSectionHeader(p, "DIAGNÓSTICO DE ARCHIVOS PORTABLES", AccentCyan, ref y);
             lblCheckLarp = AddHealthLabel(p, ref y);
             lblCheckGame = AddHealthLabel(p, ref y);
-            lblCheckTrainer = AddHealthLabel(p, ref y);
             lblCheckCache = AddHealthLabel(p, ref y);
 
             y += 10;
@@ -921,29 +894,6 @@ namespace LowVramLauncher
             }
             txtGameDir.Text = g;
 
-            // 2. Trainer exe
-            string t = (!forceScan && File.Exists(trainerPathFile)) ? File.ReadAllLines(trainerPathFile)[0].Trim() : "";
-            if (string.IsNullOrEmpty(t) || !File.Exists(t))
-            {
-                string dl = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
-                string parent = Directory.GetParent(baseDir) != null ? Directory.GetParent(baseDir).FullName : baseDir;
-                var candidates = new[]
-                {
-                    Path.Combine(baseDir, "ViceTrainer.exe"),
-                    Path.Combine(baseDir, "GTAVI_ViceTrainer", "ViceTrainer.exe"),
-                    Path.Combine(parent, "GTAVI_ViceTrainer", "ViceTrainer.exe"),
-                    Path.Combine(dl, "GTAVI_ViceTrainer", "ViceTrainer.exe"),
-                    Path.Combine(baseDir, "GTAVI_ViceTrainer", "GTAVI_ViceTrainer.exe"),
-                    Path.Combine(parent, "GTAVI_ViceTrainer", "GTAVI_ViceTrainer.exe"),
-                    Path.Combine(dl, "GTAVI_ViceTrainer", "GTAVI_ViceTrainer.exe"),
-                    Path.Combine(dl, "GTAVI_ViceTrainer", "GTAVI_ModMenu.exe")
-                };
-                foreach (var c in candidates)
-                {
-                    if (File.Exists(c)) { t = c; break; }
-                }
-            }
-            txtTrainerPath.Text = t;
         }
 
         private void BrowseGameFolder()
@@ -967,24 +917,10 @@ namespace LowVramLauncher
             }
         }
 
-        private void BrowseTrainerExe()
-        {
-            using (var dlg = new OpenFileDialog { Filter = "GTAVI_ViceTrainer.exe|*.exe", Title = "Selecciona el ejecutable del Mod Menu" })
-            {
-                if (dlg.ShowDialog() == DialogResult.OK)
-                {
-                    txtTrainerPath.Text = dlg.FileName;
-                    File.WriteAllText(trainerPathFile, dlg.FileName + "\r\n", Encoding.UTF8);
-                    CheckPortableHealth();
-                }
-            }
-        }
-
         private void CheckPortableHealth()
         {
             bool hasLarp = File.Exists(Path.Combine(binDir, "larp.exe"));
             bool hasGame = !string.IsNullOrEmpty(txtGameDir.Text) && File.Exists(Path.Combine(txtGameDir.Text, "game_scarlett_master.exe"));
-            bool hasTrainer = !string.IsNullOrEmpty(txtTrainerPath.Text) && File.Exists(txtTrainerPath.Text);
             bool hasCache = Directory.Exists(Path.Combine(baseDir, "cache"));
 
             lblCheckLarp.Text = (hasLarp ? "✅ " : "❌ ") + "Motor larp.exe: " + (hasLarp ? "Listo en bin\\larp.exe" : "Falta bin\\larp.exe");
@@ -992,9 +928,6 @@ namespace LowVramLauncher
 
             lblCheckGame.Text = (hasGame ? "✅ " : "❌ ") + "Juego (game_scarlett_master.exe): " + (hasGame ? txtGameDir.Text : "Sin localizar");
             lblCheckGame.ForeColor = hasGame ? AccentGreen : AccentMagenta;
-
-            lblCheckTrainer.Text = (hasTrainer ? "✅ " : "⚠ ") + "Mod Menu (ViceTrainer): " + (hasTrainer ? txtTrainerPath.Text : "No vinculado (opcional)");
-            lblCheckTrainer.ForeColor = hasTrainer ? AccentGreen : AccentGold;
 
             lblCheckCache.Text = (hasCache ? "✅ " : "ℹ ") + "Carpeta cache/data portable: " + (hasCache ? "Presente" : "Se creará al iniciar");
             lblCheckCache.ForeColor = hasCache ? AccentGreen : TextDim;
@@ -1066,8 +999,6 @@ namespace LowVramLauncher
                 Directory.CreateDirectory(dataDir);
                 if (!string.IsNullOrEmpty(txtGameDir.Text) && Directory.Exists(txtGameDir.Text))
                     File.WriteAllText(gameDirFile, txtGameDir.Text.Trim() + "\r\n", Encoding.UTF8);
-                if (!string.IsNullOrEmpty(txtTrainerPath.Text) && File.Exists(txtTrainerPath.Text))
-                    File.WriteAllText(trainerPathFile, txtTrainerPath.Text.Trim() + "\r\n", Encoding.UTF8);
                 CheckPortableHealth();
 
                 var settings = File.Exists(settingsIniPath) ? ParseIni(settingsIniPath) : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -1242,8 +1173,6 @@ namespace LowVramLauncher
             runPsi.EnvironmentVariables["LARP_DS_TRIGGERS"] = "1";
             runPsi.EnvironmentVariables["LARP_HEAP_NONUNIFORM"] = "default,3e7c51f5a390d0f0";
             runPsi.EnvironmentVariables["LARP_OWNED_SLAB"] = "1";
-            runPsi.EnvironmentVariables["LARP_TRAINER"] = "0";
-
             Process.Start(runPsi);
             lblStatus.Text = "Juego iniciado!";
             if (barLaunch != null)
@@ -1351,13 +1280,6 @@ namespace LowVramLauncher
                 lblGpuUpload.Text = gpuUpload != null ? "GPU_UPLOAD Activo" : "Staging / Standard";
             }
             catch { }
-        }
-
-        private void LaunchTrainer()
-        {
-            string t = txtTrainerPath.Text.Trim();
-            if (!string.IsNullOrEmpty(t) && File.Exists(t)) Process.Start(t);
-            else { SwitchTab(2); MessageBox.Show("Selecciona primero la ruta de GTAVI_ViceTrainer.exe en 'Rutas PC / Portable'."); }
         }
 
         private static string FirstToken(string s) { return string.IsNullOrEmpty(s) ? "" : s.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries)[0].Trim(); }

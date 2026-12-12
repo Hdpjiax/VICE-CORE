@@ -28,6 +28,7 @@
 ### 1. Memory, Heaps & Descriptor Stability (`crates/larp-gpu`)
 - **Adaptive `16 MiB` Texture Heaps (`texheap.rs`):** Configurable via `LARP_TEXHEAP_MB` (`32` / `48` / `64` MB) to avoid coarse allocation waste and PCIe thrashing on 6–8 GB GPUs.
 - **VRAM Budget & Streaming Pacing (`cardmem.rs`, `pager.rs`):** Atomic `reserve_placement` and explicit `6g` / `8g` / `high` profile defaults (`stream_budget` 2400 / 3072 / 3584 MB; `card_budget` 5120 / 8192 / 10240 MB) with `LARP_HOST_RAM_FLOOR_MB=1024`.
+- **Streaming budget on 6–8 GB:** leave `stream_budget` unset — it is lowered automatically to about a third of the smaller of VRAM and the current card budget, never below 2400 MiB. Do not set a low manual value; save VRAM with the Series S profile and Texture Detail (-1 on 8 GB, -2 on 6 GB) instead. This reverses earlier VICE-CORE guidance that recommended manual values as low as `1500` on 6 GB.
 - **Retired Staged Descriptor Nulling (`descriptor/host.rs`, `descriptor/stage.rs`):** Clears retired `Ended` and `Kept` descriptor slots and resets shifts before returning slots to `heap.free`, eliminating stale-descriptor texture flicker.
 - **Sparse Tile Sync (`sparse.rs`, `host.rs`):** Synchronizes `tiles_behind_copies()` after GPU copies to prevent missing/black surface tiles.
 - **Zero-Copy `GPU_UPLOAD` Opt-In (`shadow.rs`):** Moves experimental in-place `GPU_UPLOAD` overwrites behind opt-in flags (`LARP_BUFOBJ_ZERO_COPY`, `LARP_FED_ZERO_COPY`) to prevent CPU↔GPU in-flight races.
@@ -63,6 +64,45 @@ Tested on **AMD Ryzen 5 8500G (6C/12T) · Radeon RX 6700 XT 12 GB (RDNA 2) · 32
 | Profile | Resolution & Upscaler | Frame Gen | Observed FPS | Notes |
 | --- | --- | --- | --- | --- |
 | `8g` (Balanced) | `1664×936`, FSR 3.1 (`0.6667`, sharp `0.2`) | FSR FG Proxy (`2x`) | **50–52 FPS** (outdoors) / **61–66.5 FPS** (interiors) | `--card-budget 8192`, `rt_local_shadows=off`, `local_shadow_quality=high` |
+
+---
+
+## Safe Mode & Recommended Settings
+
+- **Crash recovery:** `larp run <game exe> --execute --safe` (or
+  `LARP_SAFE_MODE=1`) starts once with mods, frame generation (FSR FG
+  proxy and VRS included), and zero-copy `GPU_UPLOAD` off, windowed,
+  with a separate pipeline cache and conservative budgets (stream
+  2400 MB, card 4096 MB, Series S unless the command line says
+  otherwise). `--safe-strict` also turns the upscaler, replacement
+  shaders, and ray tracing off. A start that dies during start-up
+  leaves a crash marker and the next start of the same executable runs
+  Safe Mode once. Nothing Safe Mode sets is persisted.
+- **Recommended settings:** `larp recommend [game exe]` prints the
+  settings recommended for this PC beside the current ones, each with
+  its reason, and changes nothing; `larp recommend --apply` writes
+  exactly those lines. A new install is offered the same lines once
+  and applies nothing unasked.
+
+## Porting Baseline
+
+Before/after numbers for ported optimizations follow
+[`docs/porting-baseline.md`](docs/porting-baseline.md) (profiles
+`6g`/`8g`/`high`, fixed scenes, median of 3 alternating runs, p99
+merge gate); divergences preserved while porting are listed in
+[`docs/porting-divergences.md`](docs/porting-divergences.md). The
+current baseline table is filled only with measured runs — cells
+without a measurement stay pending, never estimated:
+
+| Profile | Scene | FPS | p50 (ms) | p95 (ms) | p99 (ms) | VRAM peak | RAM peak | Startup | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `6g` | dense exterior | — | — | — | — | — | — | — | pending measurement |
+| `8g` | dense exterior | — | — | — | — | — | — | — | pending measurement |
+| `high` | dense exterior | — | — | — | — | — | — | — | pending measurement |
+
+Environment for each filled row (GPU/driver, CPU, RAM, resolution,
+upscaler, frame generation, cache state, `LARP_*` set) is recorded
+with the table when the measurement is taken.
 
 ---
 

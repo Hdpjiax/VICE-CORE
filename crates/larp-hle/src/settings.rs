@@ -22,6 +22,7 @@ mod extra;
 mod file;
 mod look;
 mod menu;
+pub mod recommend;
 mod share;
 
 use std::path::{Path, PathBuf};
@@ -29,11 +30,37 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering};
 
 use larp_game::hooks::SettingsManager;
-use larp_game::settings::{BLOCK_SIZE, Kind, SETTINGS, Setting, Target, When, size, size_of};
+use larp_game::settings::{
+    BLOCK_SIZE, Choice, Kind, SETTINGS, Setting, Target, When, size, size_of,
+};
+
+/// The options as the menu and the file take them: `larp_game`'s, with the
+/// frame-rate cap's low steps added (15, 20 and 25 beside 30, 40, 60, 120
+/// and 240) for cards and processors that cannot hold 30: a steadier cap
+/// below the rate the PC reaches beats one it keeps missing. The field
+/// itself is the title's u32, so the added steps need no other change.
+pub(super) fn defs() -> &'static [Setting] {
+    static DEFS: std::sync::OnceLock<&'static [Setting]> = std::sync::OnceLock::new();
+    DEFS.get_or_init(|| {
+        let mut defs: Vec<Setting> = SETTINGS.to_vec();
+        if let Some(cap) = defs.iter_mut().find(|d| d.key == "frame_rate") {
+            let mut choices: Vec<Choice> = [15.0, 20.0, 25.0]
+                .into_iter()
+                .map(|v| Choice {
+                    text: Box::leak(format!("{v:.0}").into_boxed_str()),
+                    value: v,
+                })
+                .collect();
+            choices.extend_from_slice(cap.choices);
+            cap.choices = Box::leak(choices.into_boxed_slice());
+        }
+        Box::leak(defs.into_boxed_slice())
+    })
+}
 
 pub use menu::{
-    BACK, CONFIRM, DOWN, FIRST_PERSON, LEFT, NEXT_PAGE, PREV_PAGE, RESET, RESET_ALL, RIGHT, TOGGLE, UP, from_pad,
-    input_with_state, is_open,
+    BACK, CONFIRM, DOWN, FIRST_PERSON, LEFT, NEXT_PAGE, PREV_PAGE, RESET, RESET_ALL, RIGHT, TOGGLE,
+    UP, from_pad, input_with_state, is_open,
 };
 #[cfg(test)]
 pub(crate) use menu::{SWALLOW_MAX, Swallow};
@@ -86,7 +113,10 @@ impl Opt {
             When::Now | When::Reset if !live && self.def.target.in_block() => {
                 When::Start("no hook of the condition of the settings manager's update")
             }
-            When::Reset if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale) && !larp_gpu::dlss::live() => {
+            When::Reset
+                if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale)
+                    && !larp_gpu::dlss::live() =>
+            {
                 When::Start("neither DLSS nor FSR is there, or no hook of the title's frame reset")
             }
             w => w,
@@ -156,6 +186,9 @@ struct State {
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
+/// [`load`] wrote a settings file where there was none: a new install
+/// ([`recommend::offer`] asks then).
+static FRESH: AtomicBool = AtomicBool::new(false);
 /// A change waits for the manager's update: the one thing the update's
 /// hook reads while none does.
 static QUEUED: AtomicBool = AtomicBool::new(false);
@@ -271,7 +304,11 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "2" => Some(2.0),
             "3" => Some(3.0),
             "4" if s.target == Target::FrameGenerator => Some(4.0),
-            t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
+            t => s
+                .choices
+                .iter()
+                .find(|c| c.text.eq_ignore_ascii_case(t))
+                .map(|c| c.value),
         },
         // A strength from 0 to 1, or off.
         Target::Sharpening => match text.trim() {
@@ -283,13 +320,21 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             t => t.parse::<f64>().ok().filter(|v| (-2.0..=2.0).contains(v)),
         },
         // One of the option's own values, by its text.
-        Target::HudPlacement | Target::HudScale | Target::Reflex => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
+        Target::HudPlacement | Target::HudScale | Target::Reflex => s
+            .choices
+            .iter()
+            .find(|c| c.text.eq_ignore_ascii_case(text.trim()))
+            .map(|c| c.value),
         // Also the switch's old numbers, which the documented variable
         // takes: 0 off, 1 on.
         Target::AntiLag2 => match text.trim() {
             "0" => Some(0.0),
             "1" => Some(1.0),
-            t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
+            t => s
+                .choices
+                .iter()
+                .find(|c| c.text.eq_ignore_ascii_case(t))
+                .map(|c| c.value),
         },
         // The same, or the variable's numbers: 0 none, 1 or 2 one picture
         // to each frame, 3 two, 4 three, 5 four, 6 five.
@@ -300,12 +345,19 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "4" => Some(3.0),
             "5" => Some(4.0),
             "6" => Some(5.0),
-            t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
+            t => s
+                .choices
+                .iter()
+                .find(|c| c.text.eq_ignore_ascii_case(t))
+                .map(|c| c.value),
         },
         // One of the title's sizes, by its text (`2560x1440`) or shorthand (`1440p`).
         Target::OutputSize { .. } => {
             let key = output_size_alias(&text);
-            s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(key)).map(|c| c.value)
+            s.choices
+                .iter()
+                .find(|c| c.text.eq_ignore_ascii_case(key))
+                .map(|c| c.value)
         }
         // The levels down, 0 to 2 (0 or 1 for a switch), or one of the
         // option's own values.
@@ -313,7 +365,11 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "0" => Some(0.0),
             "1" => Some(1.0),
             "2" if s.target == Target::TextureDetail => Some(2.0),
-            t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
+            t => s
+                .choices
+                .iter()
+                .find(|c| c.text.eq_ignore_ascii_case(t))
+                .map(|c| c.value),
         },
         Target::NvapiCvv => match text.trim().to_ascii_lowercase().as_str() {
             "0" | "off" | "false" | "no" => Some(0.0),
@@ -365,8 +421,9 @@ fn ours(target: Target, value: Option<f64>) {
         Target::NvapiCvv => larp_gpu::nvapi::ask(value.is_some_and(|v| v >= 0.5)),
         Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
         Target::Language => {
-            const LANG_TAGS: [&str; 11] =
-                ["en", "de", "fr", "pl", "tr", "zh-CN", "zh-TW", "es", "pt-BR", "ru", "it"];
+            const LANG_TAGS: [&str; 11] = [
+                "en", "de", "fr", "pl", "tr", "zh-CN", "zh-TW", "es", "pt-BR", "ru", "it",
+            ];
             let tag = match value {
                 Some(v) if v >= 0.0 => LANG_TAGS.get(v as usize).copied(),
                 _ => None,
@@ -379,7 +436,9 @@ fn ours(target: Target, value: Option<f64>) {
 
 fn display_choice(target: Target, text: &str) -> String {
     if target == Target::Language {
-        return larp_core::i18n::language_name(text).unwrap_or(text).to_owned();
+        return larp_core::i18n::language_name(text)
+            .unwrap_or(text)
+            .to_owned();
     }
     let key = match text {
         "off" => Some("menu.choice.off"),
@@ -418,7 +477,10 @@ fn ours_status(target: Target) -> String {
         Target::FrameGenerator => larp_gpu::dlssfg::status(),
         Target::TextureDetail => larp_gpu::cardmem::texture_drop_status(),
         Target::NvapiCvv => larp_gpu::nvapi::status(),
-        Target::Language | Target::FirstPerson | Target::Field { .. } | Target::OutputSize { .. } => String::new(),
+        Target::Language
+        | Target::FirstPerson
+        | Target::Field { .. }
+        | Target::OutputSize { .. } => String::new(),
     }
 }
 
@@ -462,7 +524,11 @@ pub fn menu_value(settings: &Path, key: &str) -> Option<String> {
 
 /// The settings file's keys that are the layer's own and no option of the
 /// menu: `larp run` reads them before the title starts ([`layer_value`]).
-pub const LAYER_KEYS: &[&str] = &["pipeline_cache_dir", "keep_graphics_pipelines"];
+pub const LAYER_KEYS: &[&str] = &[
+    "pipeline_cache_dir",
+    "keep_graphics_pipelines",
+    "preload_threads",
+];
 
 /// The value of one of the layer's own keys ([`LAYER_KEYS`]) in the
 /// settings file at `settings`, as written (its last line); none without
@@ -500,13 +566,19 @@ mod layer_tests {
     #[test]
     fn a_layer_key_is_read_as_written_whatever_its_section() {
         let text = "[picture]\nresolution = default\n\n[layer]\npipeline_cache_dir = D:\\larp cache\\pipelines ; mine\n";
-        assert_eq!(layer_value_in(text, "pipeline_cache_dir").as_deref(), Some(r"D:\larp cache\pipelines"));
+        assert_eq!(
+            layer_value_in(text, "pipeline_cache_dir").as_deref(),
+            Some(r"D:\larp cache\pipelines")
+        );
     }
 
     #[test]
     fn the_last_line_of_a_layer_key_counts_and_a_missing_key_is_none() {
         let text = "pipeline_cache_dir = D:\\a\npipeline_cache_dir = default\n";
-        assert_eq!(layer_value_in(text, "pipeline_cache_dir").as_deref(), Some("default"));
+        assert_eq!(
+            layer_value_in(text, "pipeline_cache_dir").as_deref(),
+            Some("default")
+        );
         assert_eq!(layer_value_in("[picture]\n", "pipeline_cache_dir"), None);
     }
 
@@ -532,7 +604,11 @@ mod layer_tests {
             layer_value(&settings, "pipeline_cache_dir"),
         );
 
-        std::fs::write(&settings, b"; r\xE9glages\npipeline_cache_dir = D:\\cache\n").unwrap();
+        std::fs::write(
+            &settings,
+            b"; r\xE9glages\npipeline_cache_dir = D:\\cache\n",
+        )
+        .unwrap();
         let beside_a_code_page_comment = layer_value(&settings, "pipeline_cache_dir");
 
         std::fs::write(&settings, b"pipeline_cache_dir = D:\\cach\xE9\n").unwrap();
@@ -542,7 +618,10 @@ mod layer_tests {
         let menu = menu_value(&settings, "console");
 
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(from_utf16, (Some("0".to_owned()), Some(r"D:\cache".to_owned())));
+        assert_eq!(
+            from_utf16,
+            (Some("0".to_owned()), Some(r"D:\cache".to_owned()))
+        );
         assert_eq!(beside_a_code_page_comment.as_deref(), Some(r"D:\cache"));
         assert_eq!(a_code_page_path, None);
         assert_eq!(menu.as_deref(), Some("series-s"));
@@ -552,8 +631,15 @@ mod layer_tests {
     fn layer_keys_are_no_menu_options_and_the_default_file_has_each() {
         let text = file::default_text();
         for key in LAYER_KEYS {
-            assert!(SETTINGS.iter().all(|s| s.key != *key), "{key} is also an option");
-            assert_eq!(layer_value_in(&text, key).as_deref(), Some("default"), "{key}");
+            assert!(
+                SETTINGS.iter().all(|s| s.key != *key),
+                "{key} is also an option"
+            );
+            assert_eq!(
+                layer_value_in(&text, key).as_deref(),
+                Some("default"),
+                "{key}"
+            );
         }
     }
 }
@@ -610,6 +696,7 @@ pub fn load(path: PathBuf) {
     let text = match read_text(&path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            FRESH.store(true, Ordering::Relaxed);
             let text = file::default_text();
             match save(&path, &text) {
                 Ok(()) => println!(
@@ -643,7 +730,7 @@ pub fn load(path: PathBuf) {
         }
     }
     let file = file::File::parse(&text);
-    let mut opts: Vec<Opt> = SETTINGS
+    let mut opts: Vec<Opt> = defs()
         .iter()
         .map(|def| Opt {
             def,
@@ -724,7 +811,10 @@ pub fn load(path: PathBuf) {
             format!("; fixed by the environment: {}", fixed.join(", "))
         }
     );
-    for o in opts.iter().filter(|o| matches!(o.def.target, Target::OutputSize { .. })) {
+    for o in opts
+        .iter()
+        .filter(|o| matches!(o.def.target, Target::OutputSize { .. }))
+    {
         if let Some(value) = o.written() {
             let (width, height) = size_of(value);
             larp_gpu::set_present_size(width, height);
@@ -746,6 +836,9 @@ pub fn load(path: PathBuf) {
         applied: false,
     });
     larp_gpu::on_alt_enter(alt_enter_switched);
+    // A new install is asked about the recommended settings for this PC
+    // once the title polls its input; nothing is applied unasked.
+    recommend::offer();
     #[cfg(windows)]
     {
         larp_gpu::on_presenter_message(Some(
@@ -975,7 +1068,10 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
     unsafe {
         match target {
             Target::Field { at, kind } => Some(read(block, at, kind)),
-            Target::OutputSize { width_at, height_at } => Some(size(
+            Target::OutputSize {
+                width_at,
+                height_at,
+            } => Some(size(
                 read(block, width_at, Kind::U32) as u32,
                 read(block, height_at, Kind::U32) as u32,
             )),
@@ -1007,7 +1103,10 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
     unsafe {
         match target {
             Target::Field { at, kind } => write(block, at, kind, v),
-            Target::OutputSize { width_at, height_at } => {
+            Target::OutputSize {
+                width_at,
+                height_at,
+            } => {
                 let (w, h) = size_of(v);
                 write(block, width_at, Kind::U32, f64::from(w));
                 write(block, height_at, Kind::U32, f64::from(h));
@@ -1170,10 +1269,38 @@ unsafe fn governor_apply(manager: usize) {
             3.. => (3.0, 0.25, 1.0, 1.0),
             _ => (1.0, 1.00, 2.0, 10.0),
         };
-        put(block, Target::Field { at: 0x55c, kind: Kind::F32 }, cull);
-        put(block, Target::Field { at: 0x518, kind: Kind::F32 }, grass);
-        put(block, Target::Field { at: 0x5b8, kind: Kind::I32 }, ssro);
-        put(block, Target::Field { at: 0x560, kind: Kind::I32 }, upgrades);
+        put(
+            block,
+            Target::Field {
+                at: 0x55c,
+                kind: Kind::F32,
+            },
+            cull,
+        );
+        put(
+            block,
+            Target::Field {
+                at: 0x518,
+                kind: Kind::F32,
+            },
+            grass,
+        );
+        put(
+            block,
+            Target::Field {
+                at: 0x5b8,
+                kind: Kind::I32,
+            },
+            ssro,
+        );
+        put(
+            block,
+            Target::Field {
+                at: 0x560,
+                kind: Kind::I32,
+            },
+            upgrades,
+        );
         let vtable = *(manager as *const usize);
         let set: extern "system" fn(usize, usize) -> u8 =
             std::mem::transmute(*((vtable + m.set_slot) as *const usize));
@@ -1278,8 +1405,8 @@ mod tests {
     use larp_game::settings::{BLOCK_SIZE, SETTINGS, Setting, Target, size_of};
 
     use super::{
-        Opt, Pick, State, applying, env, file, get, legacy_ui_size, lod_hold, lod_say, menu,
-        parse, put, state,
+        Opt, Pick, State, applying, env, file, get, legacy_ui_size, lod_hold, lod_say, menu, parse,
+        put, state,
     };
 
     #[test]
@@ -1384,13 +1511,21 @@ mod tests {
         };
         assert_eq!(apply(None), (Some(TITLE), Some(TITLE)));
         for (i, c) in taa.choices.iter().enumerate() {
-            assert_eq!(apply(Some(i)), (Some(c.value), Some(TITLE)), "taa {}", c.text);
+            assert_eq!(
+                apply(Some(i)),
+                (Some(c.value), Some(TITLE)),
+                "taa {}",
+                c.text
+            );
         }
     }
 
     #[test]
     fn antilag2_takes_its_two_values_by_text_or_number() {
-        let s = SETTINGS.iter().find(|s| s.key == "antilag2").expect("the anti-lag option");
+        let s = SETTINGS
+            .iter()
+            .find(|s| s.key == "antilag2")
+            .expect("the anti-lag option");
         assert_eq!(parse(s, "off"), Some(Some(0)));
         assert_eq!(parse(s, "on"), Some(Some(1)));
         assert_eq!(parse(s, "0"), Some(Some(0)));

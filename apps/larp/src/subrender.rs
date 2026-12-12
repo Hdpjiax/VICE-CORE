@@ -103,27 +103,90 @@ impl Live {
     }
 }
 
+/// Number of lock shards for the backing `TRACK` map.
+const TRACK_SHARDS: usize = 64;
+
+/// Size of the per-thread direct-mapped cache for `track_cell` (power of
+/// two). 2048 entries of (address, cells) = 32 KiB per recording thread,
+/// allocated lazily on first use and freed with the thread.
+const TRACK_TLS_SIZE: usize = 2048;
+
+#[inline(always)]
+fn hash_usize(x: usize) -> usize {
+    // Fibonacci / golden-ratio multiplicative mix folded from high bits so
+    // power-of-two-spaced addresses (e.g. 1 KiB / 4 KiB apart) spread across
+    // all shards and TLS slots instead of colliding in low bits.
+    let h = (x >> 4).wrapping_mul(0x9E37_79B9_7F4A_7C15usize);
+    h ^ (h >> 32) ^ (h >> 16)
+}
+
 /// The pointers a texture's state record would hold for the queue slots
 /// behind the build's five (two for each: `first_use_rec`, `worker_xrec`),
 /// by the record's address. A record's cells are never taken away: the
 /// title clears a record it allocates, and so are they then.
-static TRACK: std::sync::RwLock<Option<std::collections::HashMap<usize, &'static [std::sync::atomic::AtomicU64; 6]>>> = std::sync::RwLock::new(None);
+///
+/// Backed by 64 lock shards and fronted by a zero-lock, zero-atomic
+/// `thread_local!` direct-mapped cache on each recording thread. Because
+/// the leaked `&'static [AtomicU64; 6]` pointers are immortal and
+/// `track_made` resets the atomics in place, cached pointers never become
+/// stale: a reused record address keeps its cells, cleared.
+type TrackMap = std::collections::HashMap<usize, &'static [std::sync::atomic::AtomicU64; 6]>;
+static TRACK: [std::sync::RwLock<Option<TrackMap>>; TRACK_SHARDS] =
+    [const { std::sync::RwLock::new(None) }; TRACK_SHARDS];
+
+thread_local! {
+    static TRACK_TLS: std::cell::UnsafeCell<Box<[(usize, Option<&'static [std::sync::atomic::AtomicU64; 6]>); TRACK_TLS_SIZE]>> =
+        std::cell::UnsafeCell::new(vec![(0, None); TRACK_TLS_SIZE].into_boxed_slice().try_into().unwrap());
+}
+
+#[cold]
+fn track_cell_slow(entry: usize) -> &'static [std::sync::atomic::AtomicU64; 6] {
+    let shard = &TRACK[hash_usize(entry) & (TRACK_SHARDS - 1)];
+    if let Some(cells) = shard
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|map| map.get(&entry).copied())
+    {
+        return cells;
+    }
+    let mut map = shard.write().unwrap_or_else(|e| e.into_inner());
+    *map.get_or_insert_with(Default::default)
+        .entry(entry)
+        .or_insert_with(|| Box::leak(Box::new([const { std::sync::atomic::AtomicU64::new(0) }; 6])))
+}
 
 /// Where record `entry` keeps pointer `kind` (0, 1) of queue slot `slot`
 /// (5 to 7).
 extern "C" fn track_cell(entry: usize, slot: usize, kind: usize) -> *const std::sync::atomic::AtomicU64 {
     let at = ((slot - BUILT) * 2 + kind).min(5);
-    if let Some(cells) = TRACK.read().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|map| map.get(&entry)) {
-        return &cells[at];
-    }
-    let mut map = TRACK.write().unwrap_or_else(|e| e.into_inner());
-    let cells = *map.get_or_insert_with(Default::default).entry(entry).or_insert_with(|| Box::leak(Box::new([const { std::sync::atomic::AtomicU64::new(0) }; 6])));
+    let idx = hash_usize(entry) & (TRACK_TLS_SIZE - 1);
+    let cells = TRACK_TLS.with(|tls| {
+        // SAFETY: thread-local, non-reentrant access within this function
+        // only; `track_cell_slow` never re-enters `track_cell`.
+        let table = unsafe { &mut *tls.get() };
+        let slot_ref = &mut table[idx];
+        if slot_ref.0 == entry
+            && let Some(cells) = slot_ref.1
+        {
+            return cells;
+        }
+        let cells = track_cell_slow(entry);
+        *slot_ref = (entry, Some(cells));
+        cells
+    });
     &cells[at]
 }
 
 /// After the title cleared a record it just allocated (`entry`).
 fn track_made(entry: usize, _: usize) {
-    if let Some(cells) = TRACK.read().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|map| map.get(&entry)) {
+    let shard = &TRACK[hash_usize(entry) & (TRACK_SHARDS - 1)];
+    if let Some(cells) = shard
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|map| map.get(&entry).copied())
+    {
         for cell in cells.iter() {
             cell.store(0, Ordering::Relaxed);
         }
@@ -794,4 +857,38 @@ fn place(s: &'static Subrender, base: usize, tls: u32, threads: usize) -> Result
     patch("async compute's switch", s.async_compute.rva, s.async_compute.old, &with_last(&s.async_compute, &[0]))?;
     patch("the count", s.count.rva, s.count.old, &with_last(&s.count, &(threads as u32).to_le_bytes()))?;
     Ok(s.replay.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn track_cell_tls_returns_stable_pointers_and_observes_in_place_reset() {
+        let entry = 0x1000_2040usize;
+        let p1 = track_cell(entry, BUILT, 0);
+        let p2 = track_cell(entry, BUILT, 0);
+        assert_eq!(p1, p2);
+        // SAFETY: `track_cell` returns a valid `&'static AtomicU64`.
+        unsafe { &*p1 }.store(0xAB, Ordering::Relaxed);
+        track_made(entry, 0);
+        assert_eq!(unsafe { &*p1 }.load(Ordering::Relaxed), 0);
+        // Another thread resolves the same immortal cells through its shard.
+        let other = std::thread::spawn(move || track_cell(entry, BUILT, 0) as usize)
+            .join()
+            .unwrap();
+        assert_eq!(other, p1 as usize);
+        // Distinct slots/kinds are distinct cells of the same record.
+        assert_ne!(track_cell(entry, BUILT, 1), p1);
+        assert_ne!(track_cell(entry, BUILT + 1, 0), p1);
+    }
+
+    #[test]
+    fn hash_usize_spreads_power_of_two_spaced_addresses() {
+        let mut shards = std::collections::HashSet::new();
+        for i in 0..256usize {
+            shards.insert(hash_usize(0x1_0000_0000 + i * 0x1000) & (TRACK_SHARDS - 1));
+        }
+        assert!(shards.len() > TRACK_SHARDS / 2, "only {} shards used", shards.len());
+    }
 }

@@ -840,10 +840,14 @@ pub(crate) fn model_folder() -> Option<String> {
     })
 }
 
-/// The folder a variable of the value `value` names: none where it is not
-/// set, empty or blank.
+/// The folder a variable of the value `value` names, without the spaces
+/// and quotes cmd keeps (`set LARP_DLSS_PATH="D:\My Games\dlss"`): none where
+/// it is not set or nothing is left. Local until
+/// `larp_core::config::env_path_value` is public in this tree.
 fn folder_of(value: Option<String>) -> Option<String> {
-    value.filter(|folder| !folder.trim().is_empty())
+    let folder = value?;
+    let folder = folder.trim().trim_matches('"').trim();
+    if folder.is_empty() { None } else { Some(folder.to_owned()) }
 }
 
 #[cfg(test)]
@@ -854,6 +858,10 @@ fn a_variable_that_is_unset_empty_or_blank_names_no_folder() {
     }
     let named = Some(r"C:\Larp\bin\dlss".to_owned());
     assert_eq!(folder_of(named.clone()), named);
+    for value in [r#""C:\Larp\bin\dlss""#, r"C:\Larp\bin\dlss ", r#" "C:\Larp\bin\dlss" "#] {
+        assert_eq!(folder_of(Some(value.to_owned())), named, "{value:?}");
+    }
+    assert_eq!(folder_of(Some(r#""""#.to_owned())), None);
 }
 
 /// NGX's own log lines (`LARP_DLSS_LOG=1`).

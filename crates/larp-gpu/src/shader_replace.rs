@@ -185,6 +185,16 @@ static WITHOUT: AtomicU64 = AtomicU64::new(0);
 /// ([`folder_identity`]).
 static READ_IDENTITY: OnceLock<[u8; 32]> = OnceLock::new();
 
+/// How many replacements have no wide-heap variant, so a heap wider than
+/// portable would fall back to translation for them (`descriptor::host`
+/// keeps the portable heap while any are missing, unless forced).
+pub(super) fn missing_wide_variants() -> usize {
+    FOLDER
+        .get()
+        .and_then(|folder| folder.as_ref().ok())
+        .map_or(0, |files| files.values().filter(|file| file.wide.is_none()).count())
+}
+
 /// What identifies the replacements this run uses, for the pipelines' warm
 /// manifest (`pipeline::manifest`): whether they are switched off, whether
 /// and why the folder was not read, and what it holds ([`READ_IDENTITY`]).

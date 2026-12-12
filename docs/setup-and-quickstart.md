@@ -73,8 +73,11 @@ Since **v1.1.8 (#852)**, `larp.exe` automatically prefers high-performance hardw
 |---|---|---|---|
 | **16–32 GB** (RTX 4080/4090/5070 Ti/5080/5090, RX 7900/9070 XT) | `series-x.cmd` | `stream_budget = default` | DLSS/FSR Quality, Frame Gen 2x–4x, Reflex On |
 | **12 GB** (RTX 3060 12GB, 4070, 5070, RX 6700 XT / 9060 XT) | `series-s.cmd` *(or `series-x.cmd` w/ budget)* | `stream_budget = 3000` (if Series X) | DLSS/FSR Quality or Balanced, Frame Gen 2x |
-| **8–10 GB** (RTX 3070, 3070 Ti, 3080 10GB, 4060 Ti 8GB) | **`series-s.cmd`** | `stream_budget = 2500` (8 GB cards: auto ≈2500 if unset) | DLSS Quality or Balanced, Frame Gen 2x, Texture Detail Default/-1 |
-| **6 GB** (RTX 2060, 3060 Laptop, 4050 Laptop — *tight!*) | **`series-s.cmd`** | `stream_budget = 1500` | DLSS Performance, Texture Detail -2, close browsers/overlays |
+| **8–10 GB** (RTX 3070, 3070 Ti, 3080 10GB, 4060 Ti 8GB) | **`series-s.cmd`** | leave `stream_budget` unset on 8 GB (automatic, see note below); `stream_budget = 2500` remains the manual starting point on 10 GB | DLSS Quality or Balanced, Frame Gen 2x, Texture Detail Default/-1 |
+| **6 GB** (RTX 2060, 3060 Laptop, 4050 Laptop — *tight!*) | **`series-s.cmd`** | leave `stream_budget` unset (automatic, see note below) | DLSS Performance, Texture Detail -2, close browsers/overlays |
+
+> [!IMPORTANT]
+> **Don't slash `stream_budget` on 6–8 GB cards — this reverses earlier VICE-CORE guidance** that told 6 GB users to set `stream_budget = 1500` and 8 GB users to set `2000`–`2500`. Leave `stream_budget` unset in `options.ini` (and, in F10, Memory → Memory budgets → Streaming budget = default): on cards under 10 GiB the budget is lowered automatically to about a third of the smaller of the card's VRAM and the current card budget, never below 2400 MiB. A manual value replaces the automatic one and can never raise the title's budget; set far below the automatic value it starves streaming — textures and models stay low-detail, missing, or pop in late, and scripted streaming waits can end the run. To save VRAM on a small card, use `series-s.cmd` (Series S), lower **Texture Detail** in `F10` (-1 on 8 GB, -2 on 6 GB), and close browsers/overlays instead of cutting the streaming pool.
 
 > [!NOTE]
 > **Do I always launch via `series-s.cmd` or `series-x.cmd`?**
@@ -156,6 +159,8 @@ Larp does not require an external launcher, but if you want to build and launch 
 ## 6. MFG Unlocker and Streamline DLSS Frame Generation
 
 Use this when you want DLSS Frame Generation / Multi-Frame Generation through [MFG Unlocker](https://github.com/dashdogy/MFG-Unlocker) (typically on RTX 30-series cards), or the built-in unlocker on RTX 40/50. An external unlocker hooks NVIDIA Streamline, not larp's default NGX path. The Streamline backend was merged in #133; from v1.1.7 it is picked automatically for the unlocker when the files are there (#492, #438, #473).
+
+**RTX 20/30 route:** DLSS frame generation itself needs an RTX 40 or newer card (NGX answers `0xBAD00001` `FeatureNotSupported` on RTX 20/30), so without an unlocker the working generators there are FSR and MVFG. Leave the frame generator unnamed (`LARP_FRAME_GENERATOR` unset): DLSS then generates where it can and FSR takes over where it cannot. A generator named `dlss` is never replaced when it fails, so naming it on RTX 20/30 leaves frame generation off for the whole run; set `LARP_FRAME_GENERATOR` only to pin one deliberately. The 2x–6x route on these cards is the external MFG Unlocker setup below.
 
 Set this in `Larp\bin\launch.ps1` (or in the shell before `larp.exe run`), or turn on **Start → MFG Unlocker** in the `F10` menu:
 

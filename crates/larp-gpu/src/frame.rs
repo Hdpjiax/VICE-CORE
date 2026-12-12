@@ -68,61 +68,75 @@ pub(crate) extern "system" fn set_interval(
         0 => SIXTIETH,
         us => Duration::from_micros(u64::from(us)),
     };
-    REQUESTED_US.store(u64::try_from(interval.as_micros()).unwrap_or(u64::MAX), Ordering::Relaxed);
-    let selected = selected_interval(interval);
-    tracing::info!(?interval, ?selected, "frame interval: requested and selected");
-    start_clock(selected);
+    tracing::info!(?interval, "frame interval: asked by the title");
+    let mut clock = clock();
+    ASKED_NS.store(interval.as_nanos() as u64, Ordering::Relaxed);
+    let interval = current_interval();
+    let c = clock.get_or_insert_with(|| Clock {
+        start: Instant::now(),
+        interval,
+        first: 0,
+    });
+    restart(c, interval);
     S_OK
 }
 
-/// The interval the title last asked for, in microseconds (0: none yet).
-static REQUESTED_US: AtomicU64 = AtomicU64::new(0);
-/// The frame-rate cap of the title's settings as last applied (the F10
-/// menu's or `settings.ini`'s `frame_rate`), 0 before any.
-static SETTING_RATE: AtomicU32 = AtomicU32::new(0);
+/// The title's frame-rate cap as its settings last had it, in frames a
+/// second (0: none seen, or no cap), and the interval the title last asked
+/// for. Both are read and written only with the clock locked, so that a
+/// change of one is never overwritten by what was computed before it.
+static CAP: AtomicU32 = AtomicU32::new(0);
+static ASKED_NS: AtomicU64 = AtomicU64::new(SIXTIETH.as_nanos() as u64);
 
-/// A cap above 60 frames a second, if one is asked for: `LARP_FRAME_RATE`
-/// when set (it fixes the setting), else the settings' `frame_rate`.
-fn rate_above_sixty() -> Option<u32> {
+/// The cap that paces: `LARP_FRAME_RATE` when set (it fixes the setting,
+/// VICE's forcing, caps 120/240 included), else the settings' cap.
+fn effective_cap(setting: u32) -> u32 {
     std::env::var("LARP_FRAME_RATE")
         .ok()
         .and_then(|rate| rate.trim().parse::<u32>().ok())
-        .or_else(|| Some(SETTING_RATE.load(Ordering::Relaxed)))
-        .filter(|rate| (61..=1000).contains(rate))
+        .filter(|rate| (1..=1000).contains(rate))
+        .unwrap_or(setting)
 }
 
-/// The clock's interval for a requested one. The title still requests a
-/// 60 Hz device clock with a higher setting; requests for longer intervals,
-/// such as a 30 Hz sequence, are kept.
-fn selected_interval(interval: Duration) -> Duration {
-    rate_above_sixty()
-        .filter(|_| interval <= SIXTIETH)
-        .map_or(interval, |rate| interval.min(Duration::from_secs(1) / rate))
+/// The interval to pace by: the cap's where there is one, else `asked`.
+/// After a change of the cap in a run, the title goes on asking for the
+/// interval it had (#3556), so the cap paces at any FPS, not only above
+/// 60. One VICE exception: a longer-than-sixtieth request (a 30 Hz
+/// sequence) is kept while the cap is above 60, as before.
+fn paced(asked: Duration, cap: u32) -> Duration {
+    match cap {
+        0 => asked,
+        fps if fps > 60 && asked > SIXTIETH => asked,
+        fps => Duration::from_nanos(1_000_000_000 / u64::from(fps)),
+    }
 }
 
-/// The clock runs at `interval` from now, after the last tick handed out.
-fn start_clock(interval: Duration) {
-    let first = LAST.iter().map(|t| t.load(Ordering::Relaxed)).max().unwrap_or(0);
-    *clock() = Some(Clock { start: Instant::now(), interval, first });
+/// [`paced`] with what is kept; the caller holds the clock's lock.
+fn current_interval() -> Duration {
+    let asked = Duration::from_nanos(ASKED_NS.load(Ordering::Relaxed));
+    paced(asked, effective_cap(CAP.load(Ordering::Relaxed)))
+}
+
+/// A new interval starts from now, after the last tick handed out.
+fn restart(c: &mut Clock, interval: Duration) {
+    c.first = LAST.iter().map(|t| t.load(Ordering::Relaxed)).max().unwrap_or(0);
+    c.start = Instant::now();
+    c.interval = interval;
 }
 
 /// The title's settings applied a frame-rate cap of `rate` frames a second
-/// (`frame_rate`, field 0x660). The title keeps asking for a 60 Hz device
-/// clock whatever its cap, so a cap of 120 or 240 takes effect here: the
-/// clock is set again from the interval the title asked for.
+/// (`frame_rate`, field 0x660). The title keeps asking for the interval it
+/// had whatever its cap, so the cap takes effect here at any FPS: the
+/// clock is set again from the cap.
 pub fn setting_rate(rate: u32) {
-    if SETTING_RATE.swap(rate, Ordering::Relaxed) == rate {
+    let mut clock = clock();
+    if CAP.swap(rate, Ordering::Relaxed) == rate {
         return;
     }
-    let requested = REQUESTED_US.load(Ordering::Relaxed);
-    if requested == 0 {
-        return; // set_interval has not run yet; it reads the rate then.
-    }
-    let interval = Duration::from_micros(requested);
-    let selected = selected_interval(interval);
-    if clock_interval() != selected {
-        tracing::info!(rate, ?interval, ?selected, "frame interval: the settings' frame-rate cap changed");
-        start_clock(selected);
+    if let Some(c) = clock.as_mut() {
+        let interval = current_interval();
+        tracing::info!(rate, ?interval, "frame interval: the settings' frame-rate cap changed");
+        restart(c, interval);
     }
 }
 
@@ -162,7 +176,7 @@ fn next_tick(kind: u32) -> (u64, Duration, Duration) {
     let mut clock = clock();
     let c = clock.get_or_insert_with(|| Clock {
         start: Instant::now(),
-        interval: SIXTIETH,
+        interval: current_interval(),
         first: 0,
     });
     let elapsed = c.start.elapsed().as_nanos();
@@ -250,6 +264,7 @@ pub(crate) extern "system" fn wait(
         // The title's frame as it begins one: the origin event's new token.
         larp_tracy::frame_mark_named!("title frame (origin event)");
         crate::host::tick();
+        crate::cardmem::pressure_tick(frame);
         crate::stall::start();
         crate::reflex::submit_begin();
         if !token.is_null() {
@@ -271,7 +286,7 @@ pub(crate) extern "system" fn wait(
     hr
 }
 
-/// Device method: no statistics are kept, so none are returned.
+/// Device method: no statistics are kept. The GDK reports unavailable records with S_FALSE.
 pub(crate) extern "system" fn statistics(
     _: This,
     _token: u64,
@@ -283,5 +298,37 @@ pub(crate) extern "system" fn statistics(
         // SAFETY: checked non-null.
         unsafe { count.write(0) };
     }
-    S_OK
+    S_FALSE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_frame_statistics_are_unavailable_and_leave_output_untouched() {
+        let mut count = 1;
+        let mut out = [0xa5; 64];
+        let status = statistics(std::ptr::null(), 1, 0x11100, &mut count, out.as_mut_ptr());
+        assert_eq!(status, S_FALSE);
+        assert_eq!(count, 0);
+        assert_eq!(out, [0xa5; 64]);
+    }
+
+    #[test]
+    fn the_cap_paces_at_any_fps_in_place_of_a_stale_interval() {
+        assert_eq!(paced(SIXTIETH, 30), Duration::from_nanos(33_333_333));
+        assert_eq!(paced(SIXTIETH, 40), Duration::from_millis(25));
+        assert_eq!(paced(SIXTIETH, 60), Duration::from_nanos(16_666_666));
+        // VICE caps above 60 still force the shorter interval.
+        assert_eq!(paced(SIXTIETH, 120), Duration::from_nanos(8_333_333));
+        assert_eq!(paced(SIXTIETH, 240), Duration::from_nanos(4_166_666));
+        // No cap seen: the title's own.
+        assert_eq!(paced(SIXTIETH, 0), SIXTIETH);
+        // A 30 Hz sequence request is kept under a cap above 60 (VICE),
+        // but a cap at or under 60 paces over the stale interval.
+        let sequence = Duration::from_micros(33_333);
+        assert_eq!(paced(sequence, 120), sequence);
+        assert_eq!(paced(sequence, 60), Duration::from_nanos(16_666_666));
+    }
 }

@@ -18,7 +18,9 @@ mod mods;
 #[cfg(windows)]
 mod nvprofile;
 mod pieces;
+mod recommend;
 mod run;
+mod safe_mode;
 mod shader;
 mod subrender;
 mod translate;
@@ -159,6 +161,17 @@ enum Command {
         /// programs share, or to run as a smaller card.
         #[arg(long, value_name = "MB", value_parser = parse_budget_mb)]
         card_budget: Option<u64>,
+        /// Crash recovery: no mods, no MFG Unlocker, no frame generation
+        /// (the FSR FG proxy, VRS and zero-copy `GPU_UPLOAD` included),
+        /// windowed, a separate pipeline cache, and conservative budgets.
+        /// Also `LARP_SAFE_MODE=1`, and once after a start that did not
+        /// survive (the crash marker in the cache).
+        #[arg(long)]
+        safe: bool,
+        /// `--safe` and no upscaler, no replacement shaders and no ray
+        /// tracing. Also `LARP_SAFE_STRICT=1`.
+        #[arg(long)]
+        safe_strict: bool,
         /// Arguments for the title, after `--` (it reads the whole command
         /// line; a title that relaunches itself passes some).
         #[arg(last = true)]
@@ -167,6 +180,16 @@ enum Command {
     /// Show the paths the environment gives (`LARP_GAME_DIR`,
     /// `LARP_CACHE_DIR`, `LARP_DATA_DIR`) and check them.
     Config,
+    /// Show the settings that work best on this PC (card, memory, processor,
+    /// display) beside what is set now, each with its reason. Proposes
+    /// only: changes nothing unless `--apply` is given.
+    Recommend {
+        /// The title's executable or folder (default: `LARP_GAME_DIR`).
+        exe: Option<PathBuf>,
+        /// Write the recommended lines to `settings.ini` and the menu's file.
+        #[arg(long)]
+        apply: bool,
+    },
     /// Bundle the latest logs and settings into a ZIP. Review it for personal information before sharing.
     ZipLogs,
     /// Inspect or set NVIDIA's shader heap (driver setting `0x001ABC0F`) to
@@ -191,7 +214,7 @@ enum Unimplemented {
     Zero,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum Console {
     SeriesX,
     SeriesS,
@@ -258,10 +281,52 @@ fn main() -> Result<()> {
             console,
             stream_budget,
             card_budget,
+            safe,
+            safe_strict,
             title_args,
         } => {
             // The log's first lines: which larp this is and what it runs on.
-            header::print(&run_options(unimplemented, strict, execute, console, stream_budget, card_budget, title_args.len()));
+            header::print(&run_options(unimplemented, strict, execute, console, stream_budget, card_budget, safe, safe_strict, title_args.len()));
+            // Safe Mode first: its environment overrides must be in place
+            // before the settings menu's choices (which read and write the
+            // environment), the advisor, the mods, or the title. Budgets
+            // and a console given on the command line are kept; the plan
+            // carries the values in effect either way.
+            //
+            // The crash marker from a start that did not survive is read
+            // and consumed here, before the title: it forces Safe Mode
+            // once for this exact executable. A marker from another build,
+            // or a truncated/corrupt one, is cleared and does not. A
+            // relaunch this process replaces (`LARP_RELAUNCHED_FROM`, set
+            // by `lifecycle::relaunch`) is not a crash: its marker is
+            // consumed without forcing Safe Mode.
+            let cache_dir = larp_core::Config::load()?.cache_dir;
+            let marker = execute
+                .then(|| safe_mode::CrashMarker::new(&cache_dir, &exe))
+                .flatten();
+            let relaunched = std::env::var_os("LARP_RELAUNCHED_FROM").is_some();
+            let previous_crash = marker
+                .as_ref()
+                .is_some_and(safe_mode::CrashMarker::take_previous)
+                && !relaunched;
+            let (env_safe, env_strict) = safe_mode::from_env();
+            let safe_requested = safe || safe_strict || env_safe || env_strict || previous_crash;
+            let strict_requested = safe_strict || env_strict;
+            let (console, stream_budget, card_budget) = if safe_requested {
+                let mut plan = safe_mode::plan(
+                    safe_requested,
+                    strict_requested,
+                    &cache_dir,
+                    safe_mode::Given { console, stream_budget, card_budget },
+                );
+                if previous_crash {
+                    plan = plan.from_previous_crash();
+                }
+                safe_mode::apply(&plan);
+                (plan.console, plan.stream_budget, plan.card_budget)
+            } else {
+                (console, stream_budget, card_budget)
+            };
             // Save the real profile name, then apply the mod alias before
             // querying the driver. Loading `nvapi64.dll` can pull in a
             // `winmm.dll` proxy beside larp.exe as its own dependency.
@@ -283,7 +348,16 @@ fn main() -> Result<()> {
                 advisor::check(heap);
                 mods::load_all(host);
             }
-            run::run(
+            // Armed only for an executing run; `run` returning (Ok or
+            // Err) is a clean exit, so the marker goes, and surviving
+            // start-up clears it too (`safe_mode::SURVIVED`: this tree has
+            // no orderly-shutdown hook, and a normal close ends the
+            // process without returning here). A start that dies inside
+            // that window leaves it for the next one.
+            if let Some(marker) = &marker {
+                marker.arm();
+            }
+            let result = run::run(
                 &exe,
                 unimplemented,
                 strict,
@@ -292,7 +366,18 @@ fn main() -> Result<()> {
                 stream_budget,
                 card_budget,
                 &title_args,
-            )
+            );
+            if let Some(marker) = &marker {
+                marker.clear();
+            }
+            result
+        }
+        Command::Recommend { exe, apply } => {
+            #[cfg(windows)]
+            let heap = nvprofile::query_heap_mb(&nvprofile::own_name());
+            #[cfg(not(windows))]
+            let heap = None;
+            recommend::run(exe.as_deref(), apply, heap)
         }
         Command::Config => show_config(),
         Command::ZipLogs => ziplogs::run(),
@@ -344,6 +429,17 @@ mod tests {
         .is_ok());
     }
 
+    #[test]
+    fn run_accepts_the_safe_mode_flags_and_recommend_proposes_by_default() {
+        assert!(Cli::try_parse_from(["larp", "run", "game.exe", "--execute", "--safe"]).is_ok());
+        assert!(
+            Cli::try_parse_from(["larp", "run", "game.exe", "--execute", "--safe-strict"]).is_ok()
+        );
+        // `recommend` without `--apply` only prints.
+        assert!(Cli::try_parse_from(["larp", "recommend"]).is_ok());
+        assert!(Cli::try_parse_from(["larp", "recommend", "--apply"]).is_ok());
+    }
+
     #[cfg(windows)]
     #[test]
     fn nv_profile_remove_rejects_install_and_executable_arguments() {
@@ -378,6 +474,8 @@ fn run_options(
     console: Option<Console>,
     stream_budget: Option<u64>,
     card_budget: Option<u64>,
+    safe: bool,
+    safe_strict: bool,
     title_args: usize,
 ) -> String {
     let mut options = Vec::new();
@@ -401,6 +499,11 @@ fn run_options(
     if let Some(mb) = card_budget {
         options.push(format!("--card-budget {mb}"));
     }
+    if safe_strict {
+        options.push("--safe-strict".to_owned());
+    } else if safe {
+        options.push("--safe".to_owned());
+    }
     if title_args > 0 {
         options.push(format!("{title_args} arguments for the title"));
     }
@@ -411,11 +514,11 @@ fn run_options(
 #[test]
 fn run_options_are_said_without_the_titles_path() {
     assert_eq!(
-        run_options(Unimplemented::Trap, false, true, Some(Console::SeriesS), None, Some(6144), 0),
-        "--console series-s --execute --card-budget 6144"
+        run_options(Unimplemented::Trap, false, true, Some(Console::SeriesS), None, Some(6144), true, false, 0),
+        "--console series-s --execute --card-budget 6144 --safe"
     );
     assert_eq!(
-        run_options(Unimplemented::Zero, true, false, None, Some(2500), None, 2),
+        run_options(Unimplemented::Zero, true, false, None, Some(2500), None, false, false, 2),
         "no --console (the settings menu's choice, else Series X) --strict --unimplemented zero --stream-budget 2500 2 arguments for the title"
     );
 }

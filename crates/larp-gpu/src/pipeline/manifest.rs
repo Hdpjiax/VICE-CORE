@@ -45,10 +45,23 @@ const VERSION: &[u8] = b"warm-manifest-v1";
 const IDENTITY: usize = 32;
 const HEADER: usize = MAGIC.len() + IDENTITY;
 const RECORD: usize = 32;
+/// [`load`]'s word for a manifest of another identity.
+const STALE: &str = "another build's, replaced at the next save";
 
 /// Variables of these names change nothing a blob's name follows from:
-/// runtime knobs, logging and this switch itself.
-const RUNTIME_ONLY: [&str; 15] = [
+/// runtime knobs, scripted input, input mapping and prompts (the launchers
+/// set different values between keyboard/mouse and pad runs), audio and
+/// subrender workers, stall and crash diagnostics, logging, and this
+/// switch itself. VICE-CORE's own are here too, each checked against its
+/// reader: `LARP_VRS` is command-list shading-rate state (`draw`), the FSR
+/// frame-generation proxy and its swapchain version present frames
+/// (`fsrfg`), `LARP_TEXHEAP_MB` sizes a texture heap, the governor and
+/// low-VRAM mode reclaim memory, deferred cached compute only chooses when
+/// a blob is loaded (`make`), and the zero-copy, owned-slab, tiles and
+/// residency/UMA knobs move memory, never a pipeline's description.
+/// Not `LARP_RT`: whether host ray tracing runs is left in the identity,
+/// as it decides which host passes and pipelines a run makes at all.
+const RUNTIME_ONLY: [&str; 46] = [
     "LARP_PRELOAD",
     "LARP_KEEP_GRAPHICS_PIPELINES",
     "LARP_KEEP_DRAWN_PIPELINES",
@@ -64,6 +77,60 @@ const RUNTIME_ONLY: [&str; 15] = [
     "LARP_TRACY_FINE",
     "LARP_TRACY_WAIT",
     "LARP_WARM_MANIFEST",
+    "LARP_INPUT_SCRIPT",
+    "LARP_ANTILAG2",
+    "LARP_EVEN_PACING",
+    "LARP_SWEEP_SETTLE",
+    "LARP_FSR_VERSION",
+    "LARP_STALL_S",
+    "LARP_STACKS",
+    "LARP_STACKS_AT_KILL",
+    "LARP_TITLE_WATCHDOG",
+    "LARP_DSP_REVERB",
+    "LARP_SUBRENDER_WORKERS",
+    "LARP_CONTROLS",
+    "LARP_PROMPTS",
+    "LARP_MOUSE_CAMERA",
+    "LARP_KEYBOARD_DRIVING",
+    "LARP_VEHICLE_AUTO_CENTER",
+    "LARP_CATALOG_MMAP",
+    "LARP_RESIDENCY_ALIAS_POOL",
+    "LARP_RESIDENCY_PRIORITY",
+    "LARP_UMA",
+    "LARP_VRS",
+    "LARP_FSR_FG_PROXY",
+    "LARP_FSR_SWAPCHAIN_VERSION",
+    "LARP_TEXHEAP_MB",
+    "LARP_GOVERNOR",
+    "LARP_LOW_VRAM",
+    "LARP_DEFER_CACHED_COMPUTE",
+    "LARP_BUFOBJ_ZERO_COPY",
+    "LARP_FED_ZERO_COPY",
+    "LARP_OWNED_SLAB",
+    "LARP_TILES_AFTER_COPIES",
+];
+/// Nor do these folders and files, which say where things are kept or
+/// found outside the title's pipelines: data, caches (the blobs' folder is
+/// in the identity as the folder itself), captures, controls, diagnostics
+/// and the upscaler, frame generation and pad libraries. Moving one, or
+/// only quoting it differently, must not throw the manifest away. Not
+/// `LARP_SHADER_REPLACE`, whose replacements a description is made from,
+/// nor `LARP_GAME_DIR`, the title itself.
+const PLACES: [&str; 14] = [
+    "LARP_DATA_DIR",
+    "LARP_CACHE_DIR",
+    "LARP_PIPELINE_CACHE_DIR",
+    "LARP_CAPTURE",
+    "LARP_INPUT_SCRIPT",
+    "LARP_CONTROLS_INI",
+    "LARP_DLSS_PATH",
+    "LARP_FSR_PATH",
+    "LARP_DITTOSR_PATH",
+    "LARP_STREAMLINE_DIR",
+    "LARP_SDL_PATH",
+    "LARP_MFG_UNLOCKER_DLL",
+    "LARP_AFTERMATH_PATH",
+    "LARP_LIST_BENCH_DIR",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["LARP_PRELOAD_", "LARP_LOG_"];
@@ -160,10 +227,10 @@ pub(crate) fn load() {
     let began = std::time::Instant::now();
     let Some(identity) = identity_now(dir) else { return };
     let path = dir.join(FILE);
-    let (entries, found) = match std::fs::read(&path) {
-        Ok(bytes) => match decode(&bytes, &identity) {
+    let (entries, found) = match read_file(&path) {
+        Ok(bytes) => match decode(bytes.as_ref(), &identity) {
             Some(entries) => (entries, "this build's"),
-            None => (Entries::new(), "another build's, replaced at the next save"),
+            None => (Entries::new(), STALE),
         },
         Err(e) if e.kind() == io::ErrorKind::NotFound => (Entries::new(), "none"),
         Err(e) => {
@@ -179,6 +246,10 @@ pub(crate) fn load() {
     let ms = began.elapsed().as_millis() as u64;
     if count > 0 {
         tracing::info!(entries = count, ?mode, ms, "pipeline warm manifest: loaded, pipelines with a blob on disk are passed over undescribed");
+    } else if found == STALE {
+        // Every pipeline is then described again: say so where a release
+        // build's log shows it.
+        tracing::info!(?mode, ms, "pipeline warm manifest: made under another build, driver or another setting a pipeline depends on; not used, written anew");
     } else {
         tracing::debug!(file = found, ?mode, ms, "pipeline warm manifest: no entries");
     }
@@ -285,12 +356,116 @@ pub(crate) fn flush() -> Option<io::Result<usize>> {
     }
 }
 
+/// The manifest file's bytes: a read-only mapping on Windows (the scan in
+/// [`decode`] then copies nothing but the entries), a private copy
+/// elsewhere, when `LARP_CATALOG_MMAP=0`, or when the mapping fails. The
+/// mapping is dropped before any save renames over the file, so it never
+/// blocks the writer.
+enum FileBytes {
+    #[cfg(windows)]
+    Mapped(Mapped),
+    Owned(Vec<u8>),
+}
+
+impl AsRef<[u8]> for FileBytes {
+    fn as_ref(&self) -> &[u8] {
+        match self {
+            #[cfg(windows)]
+            FileBytes::Mapped(mapped) => mapped.bytes(),
+            FileBytes::Owned(bytes) => bytes,
+        }
+    }
+}
+
+fn read_file(path: &Path) -> io::Result<FileBytes> {
+    #[cfg(windows)]
+    if catalog_mmap() {
+        // A missing or unreadable file falls through to the copy below,
+        // which reports the error the caller already handles.
+        if let Ok(file) = File::open(path) {
+            if let Ok(len) = file.metadata().map(|meta| meta.len()) {
+                if len > 0 {
+                    if let Ok(mapped) = Mapped::new(&file, len as usize) {
+                        return Ok(FileBytes::Mapped(mapped));
+                    }
+                }
+            }
+        }
+    }
+    std::fs::read(path).map(FileBytes::Owned)
+}
+
+/// Whether catalog files are mapped: on unless `LARP_CATALOG_MMAP` says
+/// off, as upstream's catalog reader reads it.
+#[cfg(windows)]
+fn catalog_mmap() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| parse_catalog_mmap(std::env::var("LARP_CATALOG_MMAP").ok().as_deref()))
+}
+
+#[cfg(any(windows, test))]
+fn parse_catalog_mmap(value: Option<&str>) -> bool {
+    !value.is_some_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+}
+
+#[cfg(windows)]
+struct Mapped {
+    mapping: windows_sys::Win32::Foundation::HANDLE,
+    view: windows_sys::Win32::System::Memory::MEMORY_MAPPED_VIEW_ADDRESS,
+    len: usize,
+}
+
+#[cfg(windows)]
+impl Mapped {
+    fn new(file: &File, len: usize) -> io::Result<Self> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Memory::{CreateFileMappingW, FILE_MAP_READ, MapViewOfFile, PAGE_READONLY};
+        let max = len as u64;
+        // SAFETY: the file is open for reading and stays so while the
+        // mapping is made; the mapping then keeps its contents itself.
+        let mapping = unsafe {
+            CreateFileMappingW(file.as_raw_handle().cast(), std::ptr::null(), PAGE_READONLY, (max >> 32) as u32, max as u32, std::ptr::null())
+        };
+        if mapping.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: a mapping of `len` bytes of that file, read-only.
+        let view = unsafe { MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, len) };
+        if view.Value.is_null() {
+            // SAFETY: the mapping just made, closed once.
+            unsafe { CloseHandle(mapping) };
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self { mapping, view, len })
+    }
+
+    fn bytes(&self) -> &[u8] {
+        // SAFETY: the view is of `len` bytes and lives as long as `self`;
+        // it is only read.
+        unsafe { std::slice::from_raw_parts(self.view.Value.cast::<u8>(), self.len) }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Mapped {
+    fn drop(&mut self) {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Memory::UnmapViewOfFile;
+        // SAFETY: both came from `Mapped::new` and are closed once, here.
+        unsafe {
+            UnmapViewOfFile(self.view);
+            CloseHandle(self.mapping);
+        }
+    }
+}
+
 /// The file's entries, if it is a manifest of `identity`.
 fn decode(bytes: &[u8], identity: &[u8; IDENTITY]) -> Option<Entries> {
     if bytes.len() < HEADER || &bytes[..MAGIC.len()] != MAGIC || bytes[MAGIC.len()..HEADER] != identity[..] {
         return None;
     }
-    let mut entries = Entries::new();
+    let mut entries = Entries::with_capacity((bytes.len() - HEADER) / RECORD);
     // `chunks_exact` leaves a torn last record out.
     for record in bytes[HEADER..].chunks_exact(RECORD) {
         let (key, name) = record.split_at(16);
@@ -377,7 +552,7 @@ struct Parts {
     /// What the static samplers' places in a name are this run
     /// (`super::samplers::identity`): the list's, none, or this run's own.
     samplers: &'static [u8],
-    /// The loaded D3D12 runtime's modules: path, size and time.
+    /// The loaded D3D12 runtime's modules: path and file bytes.
     modules: [Vec<u8>; 2],
     /// The `LARP_` and `VKD3D_` variables that may change a description.
     env: Vec<(Vec<u8>, Vec<u8>)>,
@@ -448,8 +623,8 @@ fn identity_now(dir: &Path) -> Option<[u8; IDENTITY]> {
 /// (`host_uses_wave32`), the host's float lowering mode
 /// (`host_float_bits`), every switch a translation reads
 /// (`larp_shader::SWITCHES`) and the clean-up passes (`shader_opt`). This
-/// hashes the same settings, by the same accessors, the switches by name
-/// whatever their prefix, so none is left to [`blob_env`]; the sources, that
+/// hashes the same settings, by the same resolved accessors, so no switch
+/// is left to [`blob_env`]'s raw text; the sources and that
 /// file are in the executable's hash
 /// ([`Parts::exe`]). Not `build`'s hash itself: that file is left as it is.
 /// An input added to `build` is to be added here.
@@ -467,13 +642,33 @@ fn translation_settings_for(float_bits: u32) -> [u8; 32] {
     crate::descriptor::host::probe_view_limit();
     hash.update(&larp_shader::emit::view_heap_limit().to_le_bytes());
     hash.update(&larp_shader::emit::view_title_limit().to_le_bytes());
-    hash.update(&[u8::from(larp_shader::emit::host_uses_wave32())]);
+    // The host-resolved switches, as `shader_cache::build` hashes them:
+    // their defaults follow the host, so the environment's raw text (left
+    // out of [`blob_env`]) cannot tell two hosts, or two spellings of one
+    // request, apart.
+    hash.update(&[
+        u8::from(larp_shader::emit::host_uses_wave32()),
+        u8::from(larp_shader::emit::bvh_fences_enabled()),
+        u8::from(larp_shader::emit::heap_first_lane_enabled()),
+        u8::from(larp_shader::emit::coherent_views_enabled()),
+        u8::from(larp_shader::emit::loop_exit()),
+        u8::from(larp_shader::emit::join_edges()),
+        u8::from(larp_shader::emit::defer_pixel_discards()),
+    ]);
     // `LARP_HOST_FLOAT`: the shader cache hashes it, so a warm entry made
     // under another mode must not be reused.
     hash.update(&float_bits.to_le_bytes());
     hash.update(&larp_shader::emit::shader_opt().to_le_bytes());
-    hash.update(&(larp_shader::SWITCHES.len() as u64).to_le_bytes());
-    for name in larp_shader::SWITCHES {
+    if let Some(value) = larp_shader::emit::no_live_quads_key() {
+        hash.update(b"LARP_NO_LIVE_QUADS=");
+        hash.update(value.as_bytes());
+        hash.update(&[0]);
+    }
+    // Of the translator's switches only these two have no resolved value
+    // above; they are hashed by raw text, as in the shader cache.
+    const RAW_SWITCHES: [&str; 2] = ["LARP_LOOP_REPORT", "LARP_MESH_EDGE_FLAGS"];
+    hash.update(&(RAW_SWITCHES.len() as u64).to_le_bytes());
+    for name in RAW_SWITCHES {
         hash.update(&(name.len() as u64).to_le_bytes());
         hash.update(name.as_bytes());
         match std::env::var_os(name) {
@@ -498,7 +693,7 @@ fn exe_hash() -> io::Result<[u8; 32]> {
     Ok(*hash.finalize().as_bytes())
 }
 
-/// The loaded module `name`: its path, size and modification time, or that
+/// The loaded module `name`: its path and the bytes of its file, or that
 /// it is not loaded.
 fn module(name: &str) -> Vec<u8> {
     use std::os::windows::ffi::OsStringExt;
@@ -523,15 +718,26 @@ fn module(name: &str) -> Vec<u8> {
     let path = PathBuf::from(OsString::from_wide(path));
     out.extend_from_slice(b": ");
     out.extend_from_slice(path.as_os_str().as_encoded_bytes());
-    match std::fs::metadata(&path) {
-        Ok(meta) => {
-            out.extend_from_slice(&meta.len().to_le_bytes());
-            let time = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
-            out.extend_from_slice(&time.map_or(0, |t| t.as_nanos()).to_le_bytes());
+    match module_bytes(&path) {
+        Ok(identity) => {
+            out.push(1);
+            out.extend_from_slice(&identity);
         }
-        Err(e) => out.extend_from_slice(format!(" unreadable {:?}", e.kind()).as_bytes()),
+        Err(e) => {
+            out.push(0);
+            out.extend_from_slice(format!(" unreadable {:?}", e.kind()).as_bytes());
+        }
     }
     out
+}
+
+/// The bytes of the file at `path`, hashed: a replaced module changes this
+/// even when its size and modification time are put back.
+fn module_bytes(path: &Path) -> io::Result<[u8; 32]> {
+    let mut file = File::open(path)?;
+    let mut hash = blake3::Hasher::new();
+    hash.update_reader(&mut file)?;
+    Ok(*hash.finalize().as_bytes())
 }
 
 /// Whether the variable `key` may change what a pipeline is described as.
@@ -539,6 +745,11 @@ fn affects_blobs(key: &OsStr) -> bool {
     let key = key.to_string_lossy().to_ascii_uppercase();
     (key.starts_with("LARP_") || key.starts_with("VKD3D_"))
         && !RUNTIME_ONLY.contains(&key.as_str())
+        && !PLACES.contains(&key.as_str())
+        // The translator's switches are in [`translation_settings`] by
+        // their resolved values, so asking for the same host another way
+        // (`1` for `on`) keeps the manifest; their raw text here would not.
+        && !larp_shader::SWITCHES.contains(&key.as_str())
         && !RUNTIME_ONLY_PREFIXES.iter().any(|prefix| key.starts_with(prefix))
 }
 
@@ -619,11 +830,16 @@ mod tests {
             "LARP_KEEP_WORLD_LOAD", "LARP_QUAD_PREWARM", "LARP_QUAD_VARIANT_WAIT", "LARP_PIPELINE_BLOBS_MEMORY_MB",
             "LARP_PIPELINE_WAIT_MS", "LARP_PIPELINE_HOLD_PRIORITY", "LARP_WORKER_STACK_MB", "LARP_LOG",
             "LARP_LOG_FILE", "LARP_CARD_TIMES", "LARP_WARM_MANIFEST", "larp_log", "PATH", "LARPX",
-            "LARP_SHADER_REPLACE", "VKD3D_CONFIG", "LARP_PRELOADX", "Larp_Pipeline_Blobs",
+            "LARP_INPUT_SCRIPT", "LARP_CONTROLS", "LARP_PROMPTS", "LARP_DSP_REVERB", "LARP_SUBRENDER_WORKERS",
+            "LARP_VRS", "LARP_FSR_FG_PROXY", "LARP_TEXHEAP_MB", "LARP_GOVERNOR", "LARP_LOW_VRAM",
+            "LARP_DATA_DIR", "LARP_CACHE_DIR", "LARP_FSR_PATH", "LARP_DLSS_PATH", "Larp_Data_Dir",
+            // The translator's switches: in the identity by resolved value.
+            "LARP_LOOP_EXIT", "LARP_HEAP_FIRST_LANE", "LARP_DEFER_DISCARDS",
+            "LARP_SHADER_REPLACE", "VKD3D_CONFIG", "LARP_PRELOADX", "Larp_Pipeline_Blobs", "LARP_RT", "LARP_GAME_DIR",
         ];
         let env = blob_env(vars.iter().rev().map(|k| (OsString::from(k), OsString::from("v"))));
         let names: Vec<&[u8]> = env.iter().map(|(k, _)| k.as_slice()).collect();
-        assert_eq!(names, [&b"LARP_PRELOADX"[..], b"LARP_SHADER_REPLACE", b"Larp_Pipeline_Blobs", b"VKD3D_CONFIG"]);
+        assert_eq!(names, [&b"LARP_GAME_DIR"[..], b"LARP_PRELOADX", b"LARP_RT", b"LARP_SHADER_REPLACE", b"Larp_Pipeline_Blobs", b"VKD3D_CONFIG"]);
     }
 
     #[test]
@@ -639,19 +855,76 @@ mod tests {
         }
     }
 
-    /// No runtime knob, by name or prefix, leaves out of the identity a
-    /// variable a blob's name follows from: the translator's switches, the
-    /// shader replacements, or the blobs' own switch.
+    /// No runtime knob or place, by name or prefix, leaves out of the
+    /// identity a variable a blob's name follows from: the shader
+    /// replacements, the title, host ray tracing, or the blobs' own
+    /// switch. The translator's switches are out of the environment part
+    /// only because [`translation_settings`] hashes their resolved values.
     #[test]
     fn runtime_knobs_never_name_a_description_input() {
-        let inputs = larp_shader::SWITCHES.iter().copied().chain(["LARP_SHADER_REPLACE", "LARP_PIPELINE_BLOBS"]);
-        for input in inputs {
+        for input in ["LARP_SHADER_REPLACE", "LARP_PIPELINE_BLOBS", "LARP_GAME_DIR", "LARP_RT"] {
             assert!(affects_blobs(OsStr::new(input)), "{input} is left out of the identity");
-            assert!(!RUNTIME_ONLY.contains(&input), "{input} is listed as runtime-only");
+            assert!(!RUNTIME_ONLY.contains(&input) && !PLACES.contains(&input), "{input}");
         }
-        for knob in RUNTIME_ONLY {
+        for switch in larp_shader::SWITCHES {
+            assert!(!affects_blobs(OsStr::new(switch)), "{switch}");
+            assert!(!RUNTIME_ONLY.contains(switch) && !PLACES.contains(switch), "{switch}");
+        }
+        for knob in RUNTIME_ONLY.iter().chain(PLACES.iter()) {
             assert!(!affects_blobs(OsStr::new(knob)), "{knob}");
         }
+    }
+
+    /// Switching launcher (input mapping, prompts), VICE-CORE's runtime
+    /// knobs, or where things are kept keeps the manifest; a description
+    /// input still changes the identity.
+    #[test]
+    fn runtime_knobs_and_places_keep_the_warm_manifest() {
+        let base = parts();
+        let bytes = encode(&base.identity(), vec![(name(1), name(2))]);
+        for (key, value) in [
+            ("LARP_CONTROLS", "pad"), ("LARP_PROMPTS", "xbox"), ("LARP_VRS", "2x2"),
+            ("LARP_FSR_FG_PROXY", "1"), ("LARP_TEXHEAP_MB", "16"), ("LARP_LOW_VRAM", "1"),
+            ("LARP_DATA_DIR", "D:/elsewhere"), ("LARP_FSR_PATH", "C:/sdk/fsr.dll"),
+            ("LARP_LOOP_EXIT", "on"), ("LARP_HEAP_FIRST_LANE", "1"),
+        ] {
+            let mut run = base.clone();
+            run.env.extend(blob_env([(OsString::from(key), OsString::from(value))].into_iter()));
+            let entries = decode(&bytes, &run.identity())
+                .unwrap_or_else(|| panic!("{key}={value} invalidated the manifest"));
+            assert_eq!(entries.get(&name(1)), Some(&name(2)));
+        }
+        for (key, value) in [("LARP_SHADER_REPLACE", "1"), ("LARP_RT", "0"), ("LARP_GAME_DIR", "D:/title")] {
+            let mut run = base.clone();
+            run.env.extend(blob_env([(OsString::from(key), OsString::from(value))].into_iter()));
+            assert!(decode(&bytes, &run.identity()).is_none(), "{key} kept the manifest");
+        }
+    }
+
+    #[test]
+    fn a_module_is_identified_by_its_bytes() {
+        let dir = std::env::temp_dir().join(format!("larp-module-bytes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("module.dll");
+        std::fs::write(&path, b"abcd").unwrap();
+        let first = module_bytes(&path).unwrap();
+        let before = std::fs::metadata(&path).unwrap();
+        std::fs::write(&path, b"abce").unwrap();
+        std::fs::OpenOptions::new().write(true).open(&path).unwrap()
+            .set_modified(before.modified().unwrap()).unwrap();
+        assert_ne!(first, module_bytes(&path).unwrap());
+        std::fs::write(&path, b"abcd").unwrap();
+        assert_eq!(first, module_bytes(&path).unwrap());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn catalog_mmap_defaults_on_and_reads_the_off_values() {
+        assert!(parse_catalog_mmap(None));
+        assert!(parse_catalog_mmap(Some("1")));
+        assert!(!parse_catalog_mmap(Some("0")));
+        assert!(!parse_catalog_mmap(Some(" off ")));
+        assert!(!parse_catalog_mmap(Some("NO")));
     }
 
     fn name(n: u8) -> [u8; 16] {

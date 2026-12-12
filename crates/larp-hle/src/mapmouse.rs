@@ -95,6 +95,8 @@ const MIN_MAP_DRAG_SENS: f32 = 0.05;
 const MAX_MAP_DRAG_SENS: f32 = 50.0;
 /// A press moves this far (squared, client pixels) before it is a drag.
 const MAP_DRAG_THRESHOLD_SQ: i32 = 16;
+/// Client-pixel motion squared needed for mouse to claim the map pointer.
+const MAP_CURSOR_ACTIVATE_SQ: i64 = 4;
 /// A pulsed button is held at least this long and for this many polls of the pad.
 const PULSE_MIN_US: u64 = 60_000;
 const PULSE_MIN_POLLS: u32 = 2;
@@ -725,6 +727,8 @@ struct Held {
 struct Ui {
     /// The map was open at the last look.
     on_map: bool,
+    /// Last client-space cursor position, used to ignore synthetic stationary moves.
+    last_xy: Option<(i32, i32)>,
     lmb: Option<Held>,
     mmb: Option<Held>,
     /// Buttons held when the map opened: theirs until let go.
@@ -738,12 +742,38 @@ impl Ui {
     const fn new() -> Self {
         Self {
             on_map: false,
+            last_xy: None,
             lmb: None,
             mmb: None,
             swallow_lmb: false,
             swallow_mmb: false,
             swallow_rmb: false,
             pulses: Vec::new(),
+        }
+    }
+
+    /// Whether a move to `(x, y)` is real motion, not a stationary or
+    /// synthetic one: the first move only notes where the pointer is,
+    /// and later ones must clear [`MAP_CURSOR_ACTIVATE_SQ`] from the
+    /// last noted place (which only a move that clears it updates, so
+    /// slow motion still adds up). Coordinates are signed 16-bit
+    /// message values; their deltas' squares need i64.
+    fn note_move_xy(&mut self, x: i32, y: i32) -> bool {
+        match self.last_xy {
+            None => {
+                self.last_xy = Some((x, y));
+                false
+            }
+            Some((lx, ly)) => {
+                let dx = i64::from(x) - i64::from(lx);
+                let dy = i64::from(y) - i64::from(ly);
+                if dx * dx + dy * dy >= MAP_CURSOR_ACTIVATE_SQ {
+                    self.last_xy = Some((x, y));
+                    true
+                } else {
+                    false
+                }
+            }
         }
     }
 
@@ -899,6 +929,15 @@ pub(crate) fn on_message(hwnd: HWND, message: u32, wparam: usize, lparam: isize)
             let Some(norm) = client_norm(hwnd, x, y) else {
                 return;
             };
+            // Early out on stationary/synthetic moves: they must not
+            // claim the map cursor (nor queue a drag) before the mouse
+            // really moves. Once active, or with a button held, every
+            // move still counts.
+            let already_active = CURSOR_ACTIVE.load(Ordering::Relaxed);
+            let moved_enough = ui.note_move_xy(x, y);
+            if !already_active && !moved_enough && ui.lmb.is_none() && ui.mmb.is_none() {
+                return;
+            }
             CURSOR_NX.store(norm[0].to_bits(), Ordering::Relaxed);
             CURSOR_NY.store(norm[1].to_bits(), Ordering::Relaxed);
             CURSOR_ACTIVE.store(true, Ordering::Relaxed);
@@ -1237,5 +1276,20 @@ mod tests {
         // Non-finite or zero deltas are ignored.
         accumulate_touchpad_drag(&mut slot, f32::NAN, 0.1);
         assert_eq!(slot.unwrap().cur_norm, [0.95, 0.15]);
+    }
+
+    #[test]
+    fn map_cursor_ignores_stationary_motion_and_handles_coordinate_extremes() {
+        let mut ui = Ui::new();
+        assert!(!ui.note_move_xy(500, 300));
+        assert!(!ui.note_move_xy(500, 300));
+        assert!(!ui.note_move_xy(501, 300));
+        assert!(ui.note_move_xy(502, 300));
+
+        // LPARAM coordinates are signed 16-bit values. Their maximum delta
+        // exceeds i16 and would overflow an i32 square at the old code path.
+        let mut extremes = Ui::new();
+        assert!(!extremes.note_move_xy(i16::MIN.into(), i16::MIN.into()));
+        assert!(extremes.note_move_xy(i16::MAX.into(), i16::MAX.into()));
     }
 }

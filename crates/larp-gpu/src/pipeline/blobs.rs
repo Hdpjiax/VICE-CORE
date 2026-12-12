@@ -335,15 +335,24 @@ const APP_CACHE: &str = "pipeline_library_app_cache";
 /// data and the pipeline's SPIR-V (`vkd3d_serialize_pipeline_state`).
 /// vkd3d-proton reads `VKD3D_CONFIG` once, when the first
 /// device is made, from this process's environment.
+/// The `VKD3D_CONFIG` to set so vkd3d-proton keeps compiled pipelines in
+/// the application's library, or `None` to leave it as it is: no blob
+/// folder, not under Wine, blobs off, or the option already there.
+fn vkd3d_app_cache_config(has_dir: bool, on_wine: bool, blobs_enabled: bool, existing: &str) -> Option<String> {
+    if !has_dir || !on_wine || !blobs_enabled {
+        return None;
+    }
+    if existing.split([',', ';']).any(|o| o.trim() == APP_CACHE) {
+        return None;
+    }
+    Some(if existing.trim().is_empty() { APP_CACHE.to_owned() } else { format!("{existing},{APP_CACHE}") })
+}
+
 pub(crate) fn prepare_host() {
-    if DIR.get().is_none() || !crate::host::on_wine() {
+    let existing = std::env::var("VKD3D_CONFIG").unwrap_or_default();
+    let Some(config) = vkd3d_app_cache_config(DIR.get().is_some(), crate::host::on_wine(), blobs_on(), &existing) else {
         return;
-    }
-    let config = std::env::var("VKD3D_CONFIG").unwrap_or_default();
-    if config.split([',', ';']).any(|o| o.trim() == APP_CACHE) {
-        return;
-    }
-    let config = if config.trim().is_empty() { APP_CACHE.to_owned() } else { format!("{config},{APP_CACHE}") };
+    };
     // SAFETY: on Windows the standard library sets the variable under its
     // own lock with SetEnvironmentVariableW, which is safe to call while
     // other threads run; nothing holds a pointer into the environment.
@@ -1004,4 +1013,26 @@ fn say(at: &str) {
 #[cfg(feature = "diagnostics")]
 pub(crate) fn report() {
     say("the diagnostics report");
+}
+
+#[cfg(test)]
+mod vkd3d_tests {
+    use super::*;
+
+    #[test]
+    fn app_cache_config_only_under_wine_with_blobs_on() {
+        assert_eq!(vkd3d_app_cache_config(true, true, true, ""), Some(APP_CACHE.to_owned()));
+        assert_eq!(
+            vkd3d_app_cache_config(true, true, true, "dxr"),
+            Some(format!("dxr,{APP_CACHE}"))
+        );
+        assert_eq!(vkd3d_app_cache_config(true, true, true, APP_CACHE), None);
+        assert_eq!(
+            vkd3d_app_cache_config(true, true, true, &format!("dxr; {APP_CACHE}")),
+            None
+        );
+        assert_eq!(vkd3d_app_cache_config(false, true, true, ""), None);
+        assert_eq!(vkd3d_app_cache_config(true, false, true, ""), None);
+        assert_eq!(vkd3d_app_cache_config(true, true, false, ""), None);
+    }
 }

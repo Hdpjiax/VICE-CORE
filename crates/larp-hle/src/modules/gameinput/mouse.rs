@@ -882,10 +882,14 @@ fn build_bindings(custom: &HashMap<String, String>) -> Bindings {
                 {
                     return Vec::new();
                 }
-                let parsed: Vec<u8> = trimmed
-                    .split(',')
-                    .filter_map(|part| parse_vk(part.trim()))
-                    .collect();
+                // A key named twice counts once, as in `key_list` and
+                // `walk_keys`: every binding dedupes, in file order.
+                let mut parsed = Vec::new();
+                for vk in trimmed.split(',').filter_map(|part| parse_vk(part.trim())) {
+                    if !parsed.contains(&vk) {
+                        parsed.push(vk);
+                    }
+                }
                 if !parsed.is_empty() {
                     return parsed;
                 }
@@ -1385,10 +1389,13 @@ pub(crate) fn format_binding(control_key: &str) -> String {
             if trimmed.eq_ignore_ascii_case("none") || trimmed.eq_ignore_ascii_case("unbound") {
                 "(unbound)".to_owned()
             } else {
-                let names: Vec<String> = trimmed
-                    .split(',')
-                    .filter_map(|p| parse_vk(p.trim()).map(vk_name))
-                    .collect();
+                let mut vks = Vec::new();
+                for vk in trimmed.split(',').filter_map(|p| parse_vk(p.trim())) {
+                    if !vks.contains(&vk) {
+                        vks.push(vk);
+                    }
+                }
+                let names: Vec<String> = vks.into_iter().map(vk_name).collect();
                 if names.is_empty() {
                     meta.default_text.to_owned()
                 } else {
@@ -3543,6 +3550,30 @@ mod tests {
 
         let unbound = build_bindings(&parse_ini_text("move_up = none\n"));
         assert!(unbound.move_up.is_empty());
+    }
+
+    #[test]
+    fn a_key_named_twice_in_a_binding_counts_once() {
+        // Buttons (`key_for`), focus and the optional/flight lists all
+        // dedupe, keeping file order; aliases of one key (`Shift` for
+        // 0x10) collapse, distinct keys do not.
+        let cfg = build_bindings(&parse_ini_text(
+            concat!(
+                "sprint = Shift, Enter, SHIFT, Enter\nfocus = F, F, G\n",
+                "horn = H, H\nflight_fire = Mouse1, Mouse1, F\n"
+            ),
+        ));
+        let sprint: Vec<u8> = cfg
+            .buttons
+            .iter()
+            .filter(|&&(_, bit)| bit == A)
+            .map(|&(vk, _)| vk)
+            .collect();
+        // Sprint's two keys once each, then confirm's default Enter.
+        assert_eq!(sprint, vec![0x10, 0x0D, 0x0D]);
+        assert_eq!(cfg.focus_vks, vec![b'F', b'G']);
+        assert_eq!(cfg.horn_vks, vec![b'H']);
+        assert_eq!(cfg.flight.fire, vec![0x01, b'F']);
     }
 
     #[test]
