@@ -192,7 +192,7 @@ pub(super) const STARTS: &[Start] = &[
     Start {
         key: "low_vram",
         store: Store::Menu,
-        values: &[("", "menu.value.default"), ("6g", "6 GB (30 FPS)"), ("8g", "8 GB (60 FPS)"), ("high", "+8 GB (120 FPS)")],
+        values: &[("", "menu.value.default"), ("6g", "6 GB (60 FPS objetivo)"), ("8g", "8 GB (60 FPS objetivo)"), ("10g", "10 GB (60 FPS objetivo)"), ("high", "+10 GB (sin límite de perfil)")],
         first: Some("LARP_LOW_VRAM"),
     },
     Start {
