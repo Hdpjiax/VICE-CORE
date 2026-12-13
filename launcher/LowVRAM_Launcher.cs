@@ -1145,7 +1145,7 @@ namespace LowVramLauncher
             Directory.CreateDirectory(Path.Combine(baseDir, "cache"));
 
             var args = new List<string> { "run", "\"" + titleExe + "\"", "--execute" };
-            if (chkSeriesS.Checked) { args.Add("--console"); args.Add("series-s"); }
+            if (chkSeriesS.Checked && mode == "6g") { args.Add("--console"); args.Add("series-s"); }
             if (!string.IsNullOrEmpty(streamMb) && streamMb != "default") { args.Add("--stream-budget"); args.Add(streamMb); }
             if (!string.IsNullOrEmpty(cardBudget)) { args.Add("--card-budget"); args.Add(cardBudget); }
             args.Add("--");
@@ -1184,7 +1184,7 @@ namespace LowVramLauncher
             runPsi.EnvironmentVariables["LARP_DYNRES"] = "0";
             runPsi.EnvironmentVariables["LARP_VRS"] = "off";
             runPsi.EnvironmentVariables["LARP_LOW_VRAM"] = mode;
-            runPsi.EnvironmentVariables["LARP_TEXHEAP_MB"] = mode == "6g" ? "16" : (mode == "8g" ? "24" : "32");
+            runPsi.EnvironmentVariables["LARP_TEXHEAP_MB"] = mode == "6g" ? "32" : (mode == "8g" ? "48" : "64");
             runPsi.EnvironmentVariables["LARP_MAX_TEX_DIM"] = mode == "6g" ? "1024" : "2048";
             runPsi.EnvironmentVariables["LARP_PRELOAD_THREADS"] = "6";
             runPsi.EnvironmentVariables["LARP_PROMPTS"] = prompts;
@@ -1193,9 +1193,11 @@ namespace LowVramLauncher
             runPsi.EnvironmentVariables["LARP_KEEP_GAME_TAA"] = "0";
             runPsi.EnvironmentVariables["LARP_ANTILAG2"] = "0";
             runPsi.EnvironmentVariables["LARP_FG_HUDLESS"] = "1";
-            runPsi.EnvironmentVariables["LARP_XMA_PRIORITY"] = "2";
+            runPsi.EnvironmentVariables["LARP_XMA_PRIORITY"] = "15";
+            runPsi.EnvironmentVariables["LARP_AUDIO_LOCK"] = "1";
             runPsi.EnvironmentVariables["LARP_FORCE_STEREO"] = "1";
-            runPsi.EnvironmentVariables["LARP_FSR_FG_PROXY"] = "1";
+            runPsi.EnvironmentVariables["LARP_FSR_FG_PROXY"] = "0";
+            runPsi.EnvironmentVariables["LARP_D3D12_DRED"] = "1";
             runPsi.EnvironmentVariables["LARP_HOST_RAM_FLOOR_MB"] = "1024";
             runPsi.EnvironmentVariables["LARP_DS_TRIGGERS"] = "1";
             runPsi.EnvironmentVariables["LARP_HEAP_NONUNIFORM"] = "default,3e7c51f5a390d0f0";

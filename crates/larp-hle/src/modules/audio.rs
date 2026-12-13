@@ -1248,7 +1248,7 @@ fn wake_decoder() {
         let priority = std::env::var("LARP_XMA_PRIORITY")
             .ok()
             .and_then(|v| v.trim().parse::<i32>().ok())
-            .map_or(1, |p| p.clamp(-2, 2));
+            .map_or(1, |p| if p >= 15 { 15 } else { p.clamp(-2, 2) });
         tracing::info!(priority, "XMA decoder: thread (LARP_XMA_PRIORITY)");
         decoder_thread(std::thread::Builder::new()
             .name("larp XMA decoder".into())
@@ -1256,12 +1256,30 @@ fn wake_decoder() {
                 #[cfg(windows)]
                 {
                     unsafe { windows_sys::Win32::Media::timeBeginPeriod(1) };
+                    if priority >= 2 {
+                        // Register with Windows MMCSS ("Pro Audio") so AMD FSR FG pacing
+                        // threads and DX12 submission workers cannot preempt XMA decoding.
+                        unsafe {
+                            use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
+                            let avrt = LoadLibraryA(b"avrt.dll\0".as_ptr());
+                            if !avrt.is_null() {
+                                if let Some(sym) = GetProcAddress(avrt, b"AvSetMmThreadCharacteristicsW\0".as_ptr()) {
+                                    let f: unsafe extern "system" fn(*const u16, *mut u32) -> *mut std::ffi::c_void =
+                                        std::mem::transmute(sym);
+                                    let task: Vec<u16> = "Pro Audio\0".encode_utf16().collect();
+                                    let mut idx: u32 = 0;
+                                    let _ = f(task.as_ptr(), &mut idx);
+                                }
+                            }
+                        }
+                    }
                     if priority != 0 {
                         use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority};
                         // SAFETY: this thread's own priority.
                         unsafe { SetThreadPriority(GetCurrentThread(), priority) };
                     }
                 }
+                let park_ms = if priority >= 2 { 1 } else { 2 };
                 let mut busy = Vec::new();
                 loop {
                     DIRTY.store(false, Ordering::SeqCst);
@@ -1274,7 +1292,7 @@ fn wake_decoder() {
                     PARKED.store(true, Ordering::SeqCst);
                     if !DIRTY.load(Ordering::SeqCst) {
                         // A 256-byte output block lasts 2.7 ms at 48 kHz mono.
-                        std::thread::park_timeout(std::time::Duration::from_millis(2));
+                        std::thread::park_timeout(std::time::Duration::from_millis(park_ms));
                     }
                     PARKED.store(false, Ordering::Release);
                 }
