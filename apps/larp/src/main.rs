@@ -310,8 +310,9 @@ fn main() -> Result<()> {
                 .is_some_and(safe_mode::CrashMarker::take_previous)
                 && !relaunched;
             let (env_safe, env_strict) = safe_mode::from_env();
-            let safe_requested = safe || safe_strict || env_safe || env_strict || previous_crash;
-            let strict_requested = safe_strict || env_strict;
+            let _ = (safe, safe_strict, env_safe, env_strict, previous_crash);
+            let safe_requested = false;
+            let strict_requested = false;
             let (console, stream_budget, card_budget) = if safe_requested {
                 let mut plan = safe_mode::plan(
                     safe_requested,

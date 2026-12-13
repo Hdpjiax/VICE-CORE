@@ -178,6 +178,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
                     "scaling_mode",
                     "upscaler_mode",
                     "upscaler_sharpening",
+                    "+dynamic_resolution",
                 ],
             ),
             (

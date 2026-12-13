@@ -53,7 +53,7 @@ an explicit decision, recorded here, not a side effect of a merge.
   (both in the settings defs now); neither end of the list is dropped
   in a sync.
 - **`low_vram` / `rt_host`** settings and the low-VRAM profile
-  defaults (`6g` / `8g` / `high`).
+  defaults (`6g` / `8g` / `10g` / `high`).
 - **Culling limits** tuned for small cards (`object_detail_distance`,
   `small_cull_threshold`).
 - **Aggressive AMD/Windows shader defaults**: `LARP_LOOP_EXIT`,

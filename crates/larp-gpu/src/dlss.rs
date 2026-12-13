@@ -162,7 +162,9 @@ fn asked_upscaler() -> u32 {
 }
 
 fn asked_for() -> u64 {
-    u64::from(ASKED_SCALE.load(Relaxed)) | u64::from(asked_upscaler()) << UPSCALER_SHIFT
+    let base = f32::from_bits(ASKED_SCALE.load(Relaxed));
+    let scale = if crate::dynres::enabled() { base * dynamic_scale() } else { base };
+    u64::from(scale.to_bits()) | u64::from(asked_upscaler()) << UPSCALER_SHIFT
 }
 
 /// Asks for an upscaler: [`OWN`], [`DLSS`] or [`FSR`]; `None` (or any other
@@ -191,6 +193,20 @@ pub(crate) fn why_missing(upscaler: u32) -> Option<&'static str> {
 /// reset.
 pub fn ask_scale(scale: f64) {
     ASKED_SCALE.store((scale as f32).to_bits(), Relaxed);
+    DYNAMIC_SCALE.store(1.0f32.to_bits(), Relaxed);
+    crate::dynres::reset();
+}
+
+/// Dynamic resolution scales the user's chosen size without changing its
+/// configured target. A manual scale change resets this multiplier to 1.
+static DYNAMIC_SCALE: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
+
+pub(crate) fn ask_dynamic_scale(scale: f32) {
+    DYNAMIC_SCALE.store(scale.to_bits(), Relaxed);
+}
+
+pub(crate) fn dynamic_scale() -> f32 {
+    f32::from_bits(DYNAMIC_SCALE.load(Relaxed))
 }
 
 /// The title's frame reset is hooked ([`resetting`] is called from it) and

@@ -289,6 +289,16 @@ unsafe extern "system" fn hook_spatial_init(
     // for `SpatialInitFn`.
     let orig: SpatialInitFn = unsafe { std::mem::transmute(orig_addr) };
 
+    // Optional clean 2.0 stereo mode (`LARP_FORCE_STEREO=1`) to eliminate
+    // 7.1.4 spatial audio crackling/clipping on stereo PC endpoints.
+    if std::env::var("LARP_FORCE_STEREO").is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true")) {
+        let ptr = FORCE_STEREO_ADDR.load(Ordering::Acquire) as *mut u8;
+        if !ptr.is_null() {
+            // SAFETY: valid writable flag byte in title image.
+            unsafe { ptr.write_volatile(1) };
+        }
+    }
+
     // Fast path (99% of users): run the title's initializer untouched.
     // SAFETY: forwarding the title's exact arguments to the original function.
     let ret = unsafe { orig(this, device, headphones, device_changed, config) };

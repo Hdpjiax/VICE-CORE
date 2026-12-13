@@ -11,7 +11,14 @@ Measure every change on the profiles it can affect:
 
 - `6g` — 6 GB VRAM class (force with `--card-budget` on a bigger card).
 - `8g` — 8 GB VRAM class (force with `--card-budget` on a bigger card).
+- `10g` — 10 GB budget class (force with `--card-budget` on a bigger card).
 - `high` — 12 GB+ class, native budget.
+
+ViceCore's 2K-output targets use internal render sizes 1280×720 (`6g`),
+1664×936 (`8g`) and 1920×1080 (`10g`). Dynamic resolution, when enabled,
+may lower the selected upscaler scale to half its configured value; record
+the lowest multiplier reached. Frame Generation remains off for native-FPS
+baseline runs and is measured separately.
 
 ## Fixed scenes
 

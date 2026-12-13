@@ -1254,10 +1254,13 @@ fn wake_decoder() {
             .name("larp XMA decoder".into())
             .spawn(move || {
                 #[cfg(windows)]
-                if priority != 0 {
-                    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority};
-                    // SAFETY: this thread's own priority.
-                    unsafe { SetThreadPriority(GetCurrentThread(), priority) };
+                {
+                    unsafe { windows_sys::Win32::Media::timeBeginPeriod(1) };
+                    if priority != 0 {
+                        use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority};
+                        // SAFETY: this thread's own priority.
+                        unsafe { SetThreadPriority(GetCurrentThread(), priority) };
+                    }
                 }
                 let mut busy = Vec::new();
                 loop {

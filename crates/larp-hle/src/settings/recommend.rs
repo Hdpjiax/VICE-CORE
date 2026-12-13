@@ -314,7 +314,7 @@ pub fn propose(hw: &Hardware, heap: Option<Option<u32>>) -> Proposal {
                 "6g",
                 Always,
                 "Perfil 6g: presupuesto de tarjeta y texheap pensados para 6 GB, con objetivo de 30 FPS.",
-                "VICE-CORE: perfiles low_vram 6g/8g/high; settings-by-spec: 3 reportes en tarjetas de 6 GB",
+                "VICE-CORE: perfiles low_vram 6g/8g/10g/high; settings-by-spec: 3 reportes en tarjetas de 6 GB",
             )),
             Tier::Gb8 => lines.push(line(
                 Menu,
@@ -322,7 +322,7 @@ pub fn propose(hw: &Hardware, heap: Option<Option<u32>>) -> Proposal {
                 "8g",
                 Always,
                 "Perfil 8g: presupuesto de tarjeta y texheap pensados para 8 GB, con objetivo de 60 FPS.",
-                "VICE-CORE: perfiles low_vram 6g/8g/high; settings-by-spec: 10+ reportes en tarjetas de 8 GB",
+                "VICE-CORE: perfiles low_vram 6g/8g/10g/high; settings-by-spec: 10+ reportes en tarjetas de 8 GB",
             )),
             Tier::Gb16 => lines.push(line(
                 Menu,
@@ -330,7 +330,7 @@ pub fn propose(hw: &Hardware, heap: Option<Option<u32>>) -> Proposal {
                 "high",
                 Always,
                 "Perfil high: sin tope low-VRAM, para tarjetas de más de 8 GB con objetivo de 120 FPS.",
-                "VICE-CORE: perfiles low_vram 6g/8g/high",
+                "VICE-CORE: perfiles low_vram 6g/8g/10g/high",
             )),
             Tier::Gb12 => {}
         }
@@ -715,9 +715,10 @@ fn shown(place: Place, key: &str, value: &str) -> String {
             "series-s" => "Xbox Series S".to_owned(),
             "series-x" => "Xbox Series X".to_owned(),
             "default" | "" => "default".to_owned(),
-            "6g" => "6 GB (30 FPS)".to_owned(),
-            "8g" => "8 GB (60 FPS)".to_owned(),
-            "high" => "+8 GB (120 FPS)".to_owned(),
+            "6g" => "6 GB (60 FPS objetivo)".to_owned(),
+            "8g" => "8 GB (60 FPS objetivo)".to_owned(),
+            "10g" => "10 GB (60 FPS objetivo)".to_owned(),
+            "high" => "+10 GB (sin límite de perfil)".to_owned(),
             mb => format!("{mb} MB"),
         },
         Place::Layer => value.to_owned(),
@@ -1296,7 +1297,7 @@ mod tests {
     fn the_low_vram_profiles_are_proposed_unchanged() {
         let i = extra::start("low_vram").expect("low_vram es una opción de arranque");
         let offered: Vec<&str> = extra::STARTS[i].values.iter().map(|(v, _)| *v).collect();
-        assert_eq!(offered, ["", "6g", "8g", "high"]);
+        assert_eq!(offered, ["", "6g", "8g", "10g", "high"]);
         for vram in [4096, 6144, 8192, 12282, 16200] {
             let p = propose(&pc("NVIDIA GeForce RTX 4060", Vendor::Nvidia, vram), None);
             if let Some(v) = value(&p, "low_vram") {

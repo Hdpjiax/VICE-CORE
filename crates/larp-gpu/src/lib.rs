@@ -30,6 +30,7 @@ mod heaps;
 mod sparse;
 pub mod cardmem;
 pub mod governor;
+pub mod dynres;
 pub mod pressure;
 mod hostmem;
 mod poolheap;

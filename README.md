@@ -27,7 +27,7 @@
 
 ### 1. Memory, Heaps & Descriptor Stability (`crates/larp-gpu`)
 - **Adaptive `16 MiB` Texture Heaps (`texheap.rs`):** Configurable via `LARP_TEXHEAP_MB` (`32` / `48` / `64` MB) to avoid coarse allocation waste and PCIe thrashing on 6–8 GB GPUs.
-- **VRAM Budget & Streaming Pacing (`cardmem.rs`, `pager.rs`):** Atomic `reserve_placement` and explicit `6g` / `8g` / `high` profile defaults (`stream_budget` 2400 / 3072 / 3584 MB; `card_budget` 5120 / 8192 / 10240 MB) with `LARP_HOST_RAM_FLOOR_MB=1024`.
+- **VRAM Budget & Streaming Pacing (`cardmem.rs`, `pager.rs`):** Atomic `reserve_placement` and explicit `6g` / `8g` / `10g` / `high` budgets (the ViceCore launcher targets 5120 / 8192 / 10240 MiB for its three 2K-output profiles) with `LARP_HOST_RAM_FLOOR_MB=1024`.
 - **Streaming budget on 6–8 GB:** leave `stream_budget` unset — it is lowered automatically to about a third of the smaller of VRAM and the current card budget, never below 2400 MiB. Do not set a low manual value; save VRAM with the Series S profile and Texture Detail (-1 on 8 GB, -2 on 6 GB) instead. This reverses earlier VICE-CORE guidance that recommended manual values as low as `1500` on 6 GB.
 - **Retired Staged Descriptor Nulling (`descriptor/host.rs`, `descriptor/stage.rs`):** Clears retired `Ended` and `Kept` descriptor slots and resets shifts before returning slots to `heap.free`, eliminating stale-descriptor texture flicker.
 - **Sparse Tile Sync (`sparse.rs`, `host.rs`):** Synchronizes `tiles_behind_copies()` after GPU copies to prevent missing/black surface tiles.
@@ -48,7 +48,7 @@
 
 ### `ViceCore` Launcher (`launcher/`)
 - Custom-drawn dark UI (`PremiumSelect`, `PremiumButton`, `NeonToggle`, `NeonBar`) built in C# WinForms without external dependencies.
-- One-click VRAM profiles (`6g`, `8g`, `high`, `custom`), full persistence across `settings.ini` / `menu.ini` / `controls.ini`, portable multi-PC path auto-detection (`game_scarlett_master.exe`), and live `play.log` telemetry bars (GPU %, VRAM MB, RAM MB).
+- One-click VRAM profiles (`6g`, `8g`, `10g`, `custom`) target 2560×1440 output from 1280×720, 1664×936 and 1920×1080 internal render sizes. Frame Generation is optional, dynamic resolution can reduce the selected scale when GPU-bound, and live telemetry separates rendered from generated FPS. These are targets pending hardware validation, not guaranteed performance claims.
 
 ### `ViceTrainer` Universal Mod Menu (`modmenu/`)
 - Standalone WPF overlay (`GTAVI_ModMenu_WPF.cs`) + Rust core (`modmenu/core/` → `GTAVI_ModCore.dll`) communicating over shared memory IPC without interfering with controller input.
@@ -98,6 +98,7 @@ without a measurement stay pending, never estimated:
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `6g` | dense exterior | — | — | — | — | — | — | — | pending measurement |
 | `8g` | dense exterior | — | — | — | — | — | — | — | pending measurement |
+| `10g` | dense exterior | — | — | — | — | — | — | — | pending measurement |
 | `high` | dense exterior | — | — | — | — | — | — | — | pending measurement |
 
 Environment for each filled row (GPU/driver, CPU, RAM, resolution,

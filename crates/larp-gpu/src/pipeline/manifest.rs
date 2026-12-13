@@ -61,7 +61,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// residency/UMA knobs move memory, never a pipeline's description.
 /// Not `LARP_RT`: whether host ray tracing runs is left in the identity,
 /// as it decides which host passes and pipelines a run makes at all.
-const RUNTIME_ONLY: [&str; 46] = [
+const RUNTIME_ONLY: [&str; 47] = [
     "LARP_PRELOAD",
     "LARP_KEEP_GRAPHICS_PIPELINES",
     "LARP_KEEP_DRAWN_PIPELINES",
@@ -108,6 +108,7 @@ const RUNTIME_ONLY: [&str; 46] = [
     "LARP_FED_ZERO_COPY",
     "LARP_OWNED_SLAB",
     "LARP_TILES_AFTER_COPIES",
+    "LARP_DYNRES",
 ];
 /// Nor do these folders and files, which say where things are kept or
 /// found outside the title's pipelines: data, caches (the blobs' folder is

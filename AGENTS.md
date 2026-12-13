@@ -1,5 +1,9 @@
 # AGENTS.md — Contributor & AI Agent Rules for `larpcity/larp`
 
+## Documentation habit for this workspace
+- For every change we make, update or create a Markdown document in the same work session describing what changed and why. Keep the record focused and link the affected files; for code changes, include verification actually run. For documentation-only changes, record the relevant status or decision. Do not claim tests or checks that were not run.
+- Before starting follow-up work, read the current handoff/status Markdown and relevant topic docs so the record remains continuous.
+
 Keep work focused, verified, and lightweight. All AI agents (Claude Code, Codex, Cursor, Copilot, custom harnesses) and contributors must follow these rules before creating issues, opening PRs, or posting reviews.
 
 ## 1. Hard Invariants (Never Violate)

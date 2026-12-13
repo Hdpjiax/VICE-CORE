@@ -378,6 +378,7 @@ namespace LowVramLauncher
             {
                 using (var s = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("LowVRAM_Launcher.ico"))
                     if (s != null) Icon = new Icon(s);
+                    else Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             }
             catch { }
 
@@ -557,7 +558,7 @@ namespace LowVramLauncher
             cbResolution = AddRowCombo(p, "Resolución Salida:", ref y, new[] { "1664x936 (~1580p Opt)", "1920x1080 (Full HD)", "1280x720 (HD 6GB)", "2560x1440 (2K)", "3440x1440 (Ultrawide)" });
             cbDisplayMode = AddRowCombo(p, "Modo de Ventana:", ref y, new[] { "borderless (Sin bordes)", "windowed (Ventana)" });
             cbFpsCap = AddRowCombo(p, "Límite FPS:", ref y, new[] { "60", "30", "40", "120", "240" });
-            cbStreamBudget = AddRowCombo(p, "Stream Budget (MB):", ref y, new[] { "3072 (8GB Estable)", "2400 (6GB Estable)", "3584 (12GB)", "3900", "4000" });
+            cbStreamBudget = AddRowCombo(p, "Stream Budget (MB):", ref y, new[] { "default (Automático · Sin tirones)", "3072 (8GB Estable)", "2400 (6GB Estable)", "3584 (12GB)", "3900", "4000" });
             cbCardBudget = AddRowCombo(p, "Límite VRAM (MB):", ref y, new[] { "8192 (8 GB · Recomendado 8GB)", "7168 (7 GB)", "5120 (5 GB · 6GB)", "10240 (10 GB · 12GB+)", "auto (Sin tope)" });
             cbLang = AddRowCombo(p, "Idioma Menú F10:", ref y, new[] { "es", "en" });
 
@@ -819,56 +820,60 @@ namespace LowVramLauncher
             string m = FirstToken((cbMode.SelectedItem ?? "8g").ToString());
             if (m == "6g")
             {
-                SelectStartsWith(cbResolution, "1280x720");
+                SelectStartsWith(cbResolution, "1664x936");
                 SelectStartsWith(cbUpscaler, "fsr");
-                SelectStartsWith(cbScale, "0.6667");
-                SelectStartsWith(cbSharp, "0.2");
+                SelectStartsWith(cbScale, "0.58");
+                SelectStartsWith(cbSharp, "0.3");
                 SelectStartsWith(cbFg, "off");
                 SelectStartsWith(cbGi, "medium");
-                SelectStartsWith(cbShadows, "medium");
-                SelectStartsWith(cbLighting, "medium");
-                SelectStartsWith(cbReflect, "medium");
+                SelectStartsWith(cbShadows, "low");
+                SelectStartsWith(cbLighting, "low");
+                SelectStartsWith(cbReflect, "low");
                 SelectStartsWith(cbVolum, "low");
                 SelectStartsWith(cbWater, "low");
-                SelectStartsWith(cbTexDetail, "1 level down");
-                SelectStartsWith(cbFpsCap, "30");
-                SelectStartsWith(cbStreamBudget, "2400");
+                SelectStartsWith(cbTexDetail, "2 levels down");
+                SelectStartsWith(cbFpsCap, "60");
+                SelectStartsWith(cbStreamBudget, "default");
                 SelectStartsWith(cbCardBudget, "5120");
+                if (chkSeriesS != null) chkSeriesS.Checked = true;
             }
             else if (m == "8g")
             {
                 SelectStartsWith(cbResolution, "1664x936");
                 SelectStartsWith(cbUpscaler, "fsr");
-                SelectStartsWith(cbScale, "0.6667");
-                SelectStartsWith(cbSharp, "0.2");
+                SelectStartsWith(cbScale, "0.58");
+                SelectStartsWith(cbSharp, "0.3");
                 SelectStartsWith(cbFg, "off");
                 SelectStartsWith(cbGi, "medium");
                 SelectStartsWith(cbShadows, "medium");
-                SelectStartsWith(cbLighting, "medium");
-                SelectStartsWith(cbReflect, "medium");
-                SelectStartsWith(cbVolum, "low");
-                SelectStartsWith(cbWater, "low");
-                SelectStartsWith(cbTexDetail, "full");
-                SelectStartsWith(cbFpsCap, "60");
-                SelectStartsWith(cbStreamBudget, "3072");
-                SelectStartsWith(cbCardBudget, "8192");
-            }
-            else if (m == "high")
-            {
-                SelectStartsWith(cbResolution, "1920x1080");
-                SelectStartsWith(cbUpscaler, "fsr");
-                SelectStartsWith(cbScale, "0.6667");
-                SelectStartsWith(cbFg, "off");
-                SelectStartsWith(cbGi, "medium");
-                SelectStartsWith(cbShadows, "medium");
-                SelectStartsWith(cbLighting, "medium");
-                SelectStartsWith(cbReflect, "medium");
+                SelectStartsWith(cbLighting, "low");
+                SelectStartsWith(cbReflect, "low");
                 SelectStartsWith(cbVolum, "low");
                 SelectStartsWith(cbWater, "low");
                 SelectStartsWith(cbTexDetail, "1 level down");
                 SelectStartsWith(cbFpsCap, "60");
-                SelectStartsWith(cbStreamBudget, "3072");
+                SelectStartsWith(cbStreamBudget, "default");
+                SelectStartsWith(cbCardBudget, "7168");
+                if (chkSeriesS != null) chkSeriesS.Checked = true;
+            }
+            else if (m == "high" || m == "10g")
+            {
+                SelectStartsWith(cbResolution, "1920x1080");
+                SelectStartsWith(cbUpscaler, "fsr");
+                SelectStartsWith(cbScale, "0.6667");
+                SelectStartsWith(cbSharp, "0.3");
+                SelectStartsWith(cbFg, "off");
+                SelectStartsWith(cbGi, "medium");
+                SelectStartsWith(cbShadows, "medium");
+                SelectStartsWith(cbLighting, "medium");
+                SelectStartsWith(cbReflect, "low");
+                SelectStartsWith(cbVolum, "low");
+                SelectStartsWith(cbWater, "low");
+                SelectStartsWith(cbTexDetail, "1 level down");
+                SelectStartsWith(cbFpsCap, "60");
+                SelectStartsWith(cbStreamBudget, "default");
                 SelectStartsWith(cbCardBudget, "8192");
+                if (chkSeriesS != null) chkSeriesS.Checked = false;
             }
         }
 
@@ -1031,7 +1036,11 @@ namespace LowVramLauncher
                 settings["frame_rate"] = fps;
                 settings["desired_fps"] = (fps == "120" || fps == "240") ? "60" : fps;
                 settings["upscaler"] = upscaler;
-                settings["upscaler_mode"] = "balanced";
+                settings["upscaler_mode"] = scale == "1.0" || scale == "1.00" ? "native"
+                    : scale == "0.79" || scale == "0.77" ? "ultra quality"
+                    : scale == "0.6667" ? "quality"
+                    : scale == "0.50" ? "performance"
+                    : "balanced";
                 settings["upscaler_sharpening"] = sharp;
                 settings["frame_generation"] = fg;
                 settings["frame_generator"] = fgGen;
@@ -1044,11 +1053,22 @@ namespace LowVramLauncher
                 settings["rt_dynamic_shadows"] = "on";
                 settings["rt_lod_light_shadows"] = "off";
                 settings["bvh_quality"] = "low";
+                settings["mirror_quality"] = "low";
+                settings["particle_quality"] = "low";
+                settings["subsurface_scatter_quality"] = "low";
+                settings["decal_quality"] = "low";
+                settings["fur_display_quality"] = "low";
+                settings["pom_quality"] = "low";
+                settings["shadow_alpha_shadow_quality"] = "low";
+                settings["shadow_long_shadows"] = "off";
+                settings["shadow_particle_shadows"] = "off";
+                settings["water_reflection_ssr"] = "off";
+                settings["volumetrics_raymarch_resolution_unclamped"] = "off";
                 settings["async_compute_enabled"] = FirstToken(cbAsync.SelectedItem.ToString());
                 settings["transfer_queues_enabled"] = "on";
                 settings["global_illumination_quality"] = FirstToken(cbGi.SelectedItem.ToString());
                 settings["directional_shadow_quality"] = FirstToken(cbShadows.SelectedItem.ToString());
-                settings["local_shadow_quality"] = "high";
+                settings["local_shadow_quality"] = "low";
                 settings["lighting_quality"] = FirstToken(cbLighting.SelectedItem.ToString());
                 settings["reflection_quality"] = FirstToken(cbReflect.SelectedItem.ToString());
                 settings["volumetrics_quality"] = FirstToken(cbVolum.SelectedItem.ToString());
@@ -1126,7 +1146,7 @@ namespace LowVramLauncher
 
             var args = new List<string> { "run", "\"" + titleExe + "\"", "--execute" };
             if (chkSeriesS.Checked) { args.Add("--console"); args.Add("series-s"); }
-            args.Add("--stream-budget"); args.Add(streamMb);
+            if (!string.IsNullOrEmpty(streamMb) && streamMb != "default") { args.Add("--stream-budget"); args.Add(streamMb); }
             if (!string.IsNullOrEmpty(cardBudget)) { args.Add("--card-budget"); args.Add(cardBudget); }
             args.Add("--");
             if (chkSkipIntro.Checked) args.Add("-skipToIIS");
@@ -1151,28 +1171,36 @@ namespace LowVramLauncher
             runPsi.EnvironmentVariables["LARP_FSR_VERSION"] = "3.1";
             runPsi.EnvironmentVariables["LARP_FSR_FG_VERSION"] = "3.1";
             runPsi.EnvironmentVariables["LARP_RESOLUTION"] = res;
-            runPsi.EnvironmentVariables["LARP_UPSCALER_SCALE"] = scale;
-            runPsi.EnvironmentVariables["LARP_FRAME_RATE"] = fps;
-            runPsi.EnvironmentVariables["LARP_FRAME_GENERATION"] = fg;
-            runPsi.EnvironmentVariables["LARP_FRAME_GENERATOR"] = fgGen;
+            // Do NOT lock LARP_FRAME_GENERATION / LARP_FRAME_GENERATOR / LARP_FRAME_RATE / LARP_UPSCALER_SCALE
+            // via env vars so the user can toggle Frame Generation (FR) and scale freely in F10 at any time;
+            // all values are already written to settings.ini above.
+            runPsi.EnvironmentVariables.Remove("LARP_FRAME_GENERATION");
+            runPsi.EnvironmentVariables.Remove("LARP_FRAME_GENERATOR");
+            runPsi.EnvironmentVariables.Remove("LARP_UPSCALER_SCALE");
+            runPsi.EnvironmentVariables.Remove("LARP_FRAME_RATE");
             runPsi.EnvironmentVariables["LARP_DISPLAY_MODE"] = dispMode;
             runPsi.EnvironmentVariables["LARP_RT"] = chkRtHost.Checked ? "1" : "0";
             runPsi.EnvironmentVariables["LARP_GOVERNOR"] = (chkGovernor == null || chkGovernor.Checked) ? "1" : "0";
+            runPsi.EnvironmentVariables["LARP_DYNRES"] = "0";
             runPsi.EnvironmentVariables["LARP_VRS"] = "off";
             runPsi.EnvironmentVariables["LARP_LOW_VRAM"] = mode;
             runPsi.EnvironmentVariables["LARP_TEXHEAP_MB"] = mode == "6g" ? "16" : (mode == "8g" ? "24" : "32");
+            runPsi.EnvironmentVariables["LARP_MAX_TEX_DIM"] = mode == "6g" ? "1024" : "2048";
             runPsi.EnvironmentVariables["LARP_PRELOAD_THREADS"] = "6";
             runPsi.EnvironmentVariables["LARP_PROMPTS"] = prompts;
             runPsi.EnvironmentVariables["LARP_CONTROLS"] = ctrlMode;
             runPsi.EnvironmentVariables["LARP_PANEL_SHOWN"] = chkPanelShown.Checked ? "1" : "0";
             runPsi.EnvironmentVariables["LARP_KEEP_GAME_TAA"] = "0";
             runPsi.EnvironmentVariables["LARP_ANTILAG2"] = "0";
-            runPsi.EnvironmentVariables["LARP_FG_HUDLESS"] = "0";
+            runPsi.EnvironmentVariables["LARP_FG_HUDLESS"] = "1";
+            runPsi.EnvironmentVariables["LARP_XMA_PRIORITY"] = "2";
+            runPsi.EnvironmentVariables["LARP_FORCE_STEREO"] = "1";
             runPsi.EnvironmentVariables["LARP_FSR_FG_PROXY"] = "1";
             runPsi.EnvironmentVariables["LARP_HOST_RAM_FLOOR_MB"] = "1024";
             runPsi.EnvironmentVariables["LARP_DS_TRIGGERS"] = "1";
             runPsi.EnvironmentVariables["LARP_HEAP_NONUNIFORM"] = "default,3e7c51f5a390d0f0";
-            runPsi.EnvironmentVariables["LARP_OWNED_SLAB"] = "1";
+            runPsi.EnvironmentVariables["LARP_HEAP_FIRST_LANE"] = "0";
+            runPsi.EnvironmentVariables["LARP_OWNED_SLAB"] = "0";
             Process.Start(runPsi);
             lblStatus.Text = "Juego iniciado!";
             if (barLaunch != null)

@@ -69,6 +69,7 @@ pub(crate) fn block_bytes() -> u64 {
         let default_mb = match std::env::var("LARP_LOW_VRAM").ok().as_deref().map(str::trim) {
             Some("6g" | "6gb" | "6") => 16,
             Some("8g" | "8gb" | "8") => 24,
+            Some("10g" | "10gb" | "10") => 32,
             _ => 32,
         };
         let mb = std::env::var("LARP_TEXHEAP_MB")

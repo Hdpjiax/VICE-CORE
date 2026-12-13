@@ -1228,7 +1228,7 @@ pub(crate) fn ram_idle_ms(avail_phys: Option<u64>) -> u64 {
     const MODERATE_MS: u64 = 5_000;
     const HIGH_MS: u64 = 2_000;
     let base = match std::env::var("LARP_LOW_VRAM").ok().as_deref().map(str::trim) {
-        Some("6g" | "6gb" | "6" | "8g" | "8gb" | "8") => 4_000,
+        Some("6g" | "6gb" | "6" | "8g" | "8gb" | "8" | "10g" | "10gb" | "10") => 4_000,
         _ => NORMAL_MS,
     };
     let base = base.min(crate::pressure::level().shadow_idle_ms());
@@ -16105,12 +16105,14 @@ impl Meter {
             let busy_str = busy.map_or_else(|| "n/a".to_owned(), |b| format!("{b:.0}%"));
             let rt_str = if crate::rt::is_enabled() { "on" } else { "off" };
             let low_vram_mode = std::env::var("LARP_LOW_VRAM").unwrap_or_else(|_| "default".to_owned());
+            let dynamic_scale = crate::dynres::observe(ms as f32, 16.7, busy.map(|b| b as f32));
+            let generated_fps = fps * crate::dlssfg::generated_each() as f64;
             let tele = format!(
-                "fps={fps:.1} frametime_ms={ms:.1} cpu_prep_ms={cpu:.1} draws={draws:.0} gpu_busy={busy_str} rt={rt_str} mode={low_vram_mode} bottleneck={bottleneck}"
+                "fps={fps:.1} fps_rendered={fps:.1} fps_generated={generated_fps:.1} dynres={dynamic_scale:.2} frametime_ms={ms:.1} cpu_prep_ms={cpu:.1} draws={draws:.0} gpu_busy={busy_str} rt={rt_str} mode={low_vram_mode} bottleneck={bottleneck}"
             );
             larp_core::runinfo::set("telemetry", &tele);
             tracing::info!("[TELEMETRY] {tele}");
-            let target_ms = if low_vram_mode == "6g" { 33.3 } else { 16.7 };
+            let target_ms = 16.7;
             crate::governor::observe_frametime(ms as f32, target_ms);
             let _ = std::io::Write::flush(&mut std::io::stdout());
             if let Some(groups) = host_if_initialized().and_then(|h| h.video_memory_groups()) {
