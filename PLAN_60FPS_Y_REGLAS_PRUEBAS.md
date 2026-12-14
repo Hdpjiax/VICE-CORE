@@ -96,3 +96,39 @@
   - En [audio.rs](file:///C:/Users/Administrator/vice/VICE-CORE/crates/larp-hle/src/modules/audio.rs#L1256-L1264): `timeBeginPeriod(1)` en el hilo `larp XMA decoder` para despertar cada `2 ms` en lugar de `15.6 ms` y evitar desincronización de bloques XMA de `2.7 ms`.
 - **Fix Confirmado de GPU Page Fault `0x887A0006` en Tienda de Ropa (`LARP_HEAP_FIRST_LANE=0`):**
   - Añadido `LARP_HEAP_FIRST_LANE=0` en [LowVRAM_Launcher.cs](file:///C:/Users/Administrator/vice/VICE-CORE/launcher/LowVRAM_Launcher.cs#L1202) (verificado en juego: desapareció el crash `0x887A0006` al probar ropa en tienda).
+
+
+---
+
+## Actualización 2026-12-13 (Noche) — Diagnóstico DRED, Estabilidad 1080p 30 FPS y Audio Pro Audio
+
+### 1. Causa raíz del crash AMD `0x887A0006` al cambiar de personaje
+- Captura DRED en `play.log`: `stopped at command 31 of 114 (op 5): indirect [compute a41f0b553a07e79d]`, `page fault at 0x6cfbe2000`.
+- `a41f0b553a07e79d.compute.dxil` en `bin\shader-replace\` era un shader antiguo incompatible con el ABI v1.4.0. Se movió únicamente ese par (`a41f0b553a07e79d.compute.*`) a `backups\shader-replace_quarantine\`.
+- Se retiró `LARP_D3D12_DRED=1` del launcher (su sobrecarga de breadcrumbs reducía el rendimiento de 30 FPS a 5–10 FPS en AMD DX12).
+
+### 2. Portes upstream (`larpcity/larp`) y Estabilidad 1080p 30 FPS
+- Portados limpiamente:
+  - `fad4e5d` (`#6555`): acelerar lecturas de *mips* desde memoria de subida.
+  - `300595d` (`#6531`): sanitización de *sampler descriptors* y consulta `D3D12_OPTIONS19`.
+- En `LowVRAM_Launcher.cs`:
+  - `LARP_KEEP_WORLD_LOAD=1` (mantiene los *pipelines* de carga del mundo residentes en RAM).
+  - `LARP_PIPELINE_WAIT_MS=8` (suaviza picos de streaming).
+  - `LARP_TEXHEAP_MB`: `32 MB` (`6g`), `48 MB` (`8g`), `64 MB` (`10g`/`high`).
+  - `--console series-s` restringido exclusivamente al modo `6g`.
+  - `sync_interval=2` automático cuando el límite de FPS es `30` (VSync exacto 1/2 en 60 Hz → frametime plano de `33.33 ms` en 1920×1080 Nativo / Ultra Quality).
+  - `rt_dynamic_shadows=off` y `rt_directional_shadows=low` en perfiles `6g`/`8g` manteniendo `global_illumination_quality=medium`.
+
+### 3. Audio con Frame Generation (`larp-hle/src/modules/audio.rs` + `LowVRAM_Launcher.cs`)
+- `LARP_XMA_PRIORITY=15` (`THREAD_PRIORITY_TIME_CRITICAL`) + registro Windows MMCSS `"Pro Audio"` (`avrt.dll`) + `park_timeout=1 ms`.
+- `LARP_AUDIO_LOCK=1` (bloquea los 401 MB del heap de audio en RAM).
+- `LARP_FSR_FG_PROXY=0` (usa el *pacer* interno de `larp` en lugar del hilo spin-wait proxy de AMD).
+
+
+---
+
+## Actualización 2026-12-13 (Unificación a 2 Perfiles: `Series S` y `Series X`)
+- Se unificó `ViceCore.exe` (`LowVRAM_Launcher.cs`) a **solo 2 perfiles oficiales**:
+  - **`series-s` (`--console series-s`):** `LARP_LOW_VRAM=8g`, `LARP_TEXHEAP_MB=24`, `LARP_MAX_TEX_DIM=1024`, `LARP_PRELOAD_THREADS=4`, `card_budget=7168`, `stream_budget=default`, `GI=medium`, `rt_dynamic_shadows=off`, `LARP_GOVERNOR=0` por defecto.
+  - **`series-x` (`--console series-x`):** `LARP_LOW_VRAM=high`, `LARP_TEXHEAP_MB=32`, `LARP_MAX_TEX_DIM=2048`, `LARP_PRELOAD_THREADS=4`, `card_budget=8192`, `stream_budget=default`, `GI=medium`, `rt_dynamic_shadows=off`, `LARP_GOVERNOR=0` por defecto.
+- Ambos perfiles mantienen `LARP_KEEP_WORLD_LOAD=1`, `LARP_PIPELINE_WAIT_MS=8`, `LARP_AUDIO_LOCK=1`, `LARP_XMA_PRIORITY=15` (MMCSS Pro Audio), `LARP_FSR_FG_PROXY=0`, `LARP_HEAP_FIRST_LANE=0`, `LARP_OWNED_SLAB=0` y `LARP_DYNRES=0`.

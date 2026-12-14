@@ -34,17 +34,17 @@ namespace LowVramLauncher
         private readonly string playLogPath;
         private readonly string gameDirFile;
 
-        // Vice Carbon + Neon Cyan/Magenta/Gold palette
-        private readonly Color BgDark = Color.FromArgb(9, 13, 22);
-        private readonly Color PanelBg = Color.FromArgb(16, 23, 38);
-        private readonly Color CardBg = Color.FromArgb(24, 34, 56);
-        private readonly Color CardBorder = Color.FromArgb(42, 58, 90);
-        private readonly Color AccentCyan = Color.FromArgb(0, 229, 255);
-        private readonly Color AccentMagenta = Color.FromArgb(255, 62, 157);
-        private readonly Color AccentGold = Color.FromArgb(255, 209, 102);
-        private readonly Color AccentGreen = Color.FromArgb(46, 213, 115);
-        private readonly Color TextWhite = Color.FromArgb(245, 248, 252);
-        private readonly Color TextDim = Color.FromArgb(148, 165, 192);
+        // Vice Midnight-Glass + Neon Sunset palette (v1.4 UI/UX)
+        private readonly Color BgDark = Color.FromArgb(8, 10, 18);
+        private readonly Color PanelBg = Color.FromArgb(16, 20, 35);
+        private readonly Color CardBg = Color.FromArgb(23, 29, 49);
+        private readonly Color CardBorder = Color.FromArgb(41, 51, 82);
+        private readonly Color AccentCyan = Color.FromArgb(0, 240, 255);
+        private readonly Color AccentMagenta = Color.FromArgb(255, 46, 147);
+        private readonly Color AccentGold = Color.FromArgb(255, 184, 77);
+        private readonly Color AccentGreen = Color.FromArgb(16, 232, 154);
+        private readonly Color TextWhite = Color.FromArgb(245, 248, 255);
+        private readonly Color TextDim = Color.FromArgb(148, 163, 198);
 
         // Tab buttons & containers
         private PremiumButton tabBtnMain, tabBtnGfx, tabBtnPaths;
@@ -54,8 +54,8 @@ namespace LowVramLauncher
         private PremiumSelect cbMode, cbResolution, cbUpscaler, cbScale, cbSharp, cbFg, cbFgGen;
         private PremiumSelect cbGi, cbShadows, cbLighting, cbReflect, cbVolum, cbWater, cbTexDetail;
         private PremiumSelect cbTaa, cbAsync, cbFpsCap, cbStreamBudget, cbCardBudget;
-        private PremiumSelect cbDisplayMode, cbPrompts, cbControlsMode, cbLang;
-        private CheckBox chkKbDriving, chkInvertY, chkSkipIntro, chkSeriesS, chkPanelShown, chkRtDyn, chkRtHost, chkGovernor;
+        private PremiumSelect cbDisplayMode, cbPrompts, cbControlsMode, cbLang, cbPreloadThreads;
+        private CheckBox chkKbDriving, chkInvertY, chkSkipIntro, chkSeriesS, chkPanelShown, chkRtDyn, chkRtHost, chkGovernor, chkKeepWorldLoad, chkHidePipelineBanner, chkAutoMinimize;
 
         // Portable Paths controls
         private TextBox txtGameDir;
@@ -544,12 +544,10 @@ namespace LowVramLauncher
             int y = 12;
             AddSectionHeader(p, "PERFIL DE RENDIMIENTO (GPU / VRAM)", AccentGold, ref y);
 
-            cbMode = AddRowCombo(p, "Modo Principal:", ref y, new[]
+            cbMode = AddRowCombo(p, "Perfil de Consola:", ref y, new[]
             {
-                "8g — 8 GB VRAM (FSR 0.67 @ 1664x936 · Alto FPS estable)",
-                "6g — 6 GB VRAM (FSR 0.67 @ 1280x720 · Meta 30+ FPS)",
-                "high — 12 GB VRAM (1920x1080 · Calidad/FPS)",
-                "custom — Personalizado"
+                "series-s — Xbox Series S (Estabilidad 60 FPS · Bajo RAM/VRAM/CPU)",
+                "series-x — Xbox Series X (Alta Calidad 1080p · Control VRAM/RAM)"
             });
             cbMode.SelectedIndexChanged += (s, e) => { if (!_isLoading) ApplyModePresetToUi(); };
 
@@ -561,14 +559,19 @@ namespace LowVramLauncher
             cbStreamBudget = AddRowCombo(p, "Stream Budget (MB):", ref y, new[] { "default (Automático · Sin tirones)", "3072 (8GB Estable)", "2400 (6GB Estable)", "3584 (12GB)", "3900", "4000" });
             cbCardBudget = AddRowCombo(p, "Límite VRAM (MB):", ref y, new[] { "8192 (8 GB · Recomendado 8GB)", "7168 (7 GB)", "5120 (5 GB · 6GB)", "10240 (10 GB · 12GB+)", "auto (Sin tope)" });
             cbLang = AddRowCombo(p, "Idioma Menú F10:", ref y, new[] { "es", "en" });
+            cbPreloadThreads = AddRowCombo(p, "Hilos de Carga (RAM/CPU):", ref y, new[] { "2 (Bajo RAM · Recomendado)", "4 (Equilibrado)", "6 (Máximo)" });
 
             y += 6;
-            AddSectionHeader(p, "OPCIONES RÁPIDAS", AccentCyan, ref y);
+            AddSectionHeader(p, "OPCIONES AVANZADAS Y ESTABILIDAD", AccentMagenta, ref y);
             chkSkipIntro = AddCheck(p, "Saltar video de intro (-skipToIIS)", true, ref y);
-            chkSeriesS = AddCheck(p, "Perfil Xbox Series S (Solo para 6 GB VRAM)", false, ref y);
+            chkSeriesS = AddCheck(p, "Forzar Xbox Series S (Sincronizado con el Perfil)", true, ref y);
+            chkSeriesS.Visible = false;
             chkPanelShown = AddCheck(p, "Mostrar overlay F9 al iniciar (FPS / VRAM / RAM)", true, ref y);
             chkRtHost = AddCheck(p, "Ray Tracing Host activo (Requerido para iluminación normal)", true, ref y);
-            chkGovernor = AddCheck(p, "Auto-Optimización Dinámica (Governor FPS/VRAM)", true, ref y);
+            chkKeepWorldLoad = AddCheck(p, "Retener pipelines del mundo en RAM (+2 GB RAM, menos tirones)", false, ref y);
+            chkHidePipelineBanner = AddCheck(p, "Ocultar banner de compilación de pipelines", false, ref y);
+            chkAutoMinimize = AddCheck(p, "Minimizar VICE CORE automáticamente al lanzar", false, ref y);
+            chkGovernor = AddCheck(p, "Auto-Optimización Dinámica (Governor FPS/VRAM)", false, ref y);
             var btnOptimal = MakeButton("⚡ Aplicar Preset Óptimo", CardBg, AccentGold, 220, 34);
             btnOptimal.Location = new Point(22, y + 6);
             btnOptimal.Click += (s, e) => { ApplyModePresetToUi(); SaveAndLaunch(false); lblStatus.Text = "Preset óptimo aplicado!"; };
@@ -817,12 +820,12 @@ namespace LowVramLauncher
 
         private void ApplyModePresetToUi()
         {
-            string m = FirstToken((cbMode.SelectedItem ?? "8g").ToString());
-            if (m == "6g")
+            string m = FirstToken((cbMode.SelectedItem ?? "series-s").ToString());
+            if (m == "series-s" || m == "6g" || m == "8g")
             {
-                SelectStartsWith(cbResolution, "1664x936");
+                SelectStartsWith(cbResolution, "1920x1080");
                 SelectStartsWith(cbUpscaler, "fsr");
-                SelectStartsWith(cbScale, "0.58");
+                SelectStartsWith(cbScale, "0.6667");
                 SelectStartsWith(cbSharp, "0.3");
                 SelectStartsWith(cbFg, "off");
                 SelectStartsWith(cbGi, "medium");
@@ -831,32 +834,13 @@ namespace LowVramLauncher
                 SelectStartsWith(cbReflect, "low");
                 SelectStartsWith(cbVolum, "low");
                 SelectStartsWith(cbWater, "low");
-                SelectStartsWith(cbTexDetail, "2 levels down");
-                SelectStartsWith(cbFpsCap, "60");
-                SelectStartsWith(cbStreamBudget, "default");
-                SelectStartsWith(cbCardBudget, "5120");
-                if (chkSeriesS != null) chkSeriesS.Checked = true;
-            }
-            else if (m == "8g")
-            {
-                SelectStartsWith(cbResolution, "1664x936");
-                SelectStartsWith(cbUpscaler, "fsr");
-                SelectStartsWith(cbScale, "0.58");
-                SelectStartsWith(cbSharp, "0.3");
-                SelectStartsWith(cbFg, "off");
-                SelectStartsWith(cbGi, "medium");
-                SelectStartsWith(cbShadows, "medium");
-                SelectStartsWith(cbLighting, "low");
-                SelectStartsWith(cbReflect, "low");
-                SelectStartsWith(cbVolum, "low");
-                SelectStartsWith(cbWater, "low");
                 SelectStartsWith(cbTexDetail, "1 level down");
                 SelectStartsWith(cbFpsCap, "60");
-                SelectStartsWith(cbStreamBudget, "default");
+                SelectStartsWith(cbStreamBudget, "2400");
                 SelectStartsWith(cbCardBudget, "7168");
                 if (chkSeriesS != null) chkSeriesS.Checked = true;
             }
-            else if (m == "high" || m == "10g")
+            else
             {
                 SelectStartsWith(cbResolution, "1920x1080");
                 SelectStartsWith(cbUpscaler, "fsr");
@@ -871,7 +855,7 @@ namespace LowVramLauncher
                 SelectStartsWith(cbWater, "low");
                 SelectStartsWith(cbTexDetail, "1 level down");
                 SelectStartsWith(cbFpsCap, "60");
-                SelectStartsWith(cbStreamBudget, "default");
+                SelectStartsWith(cbStreamBudget, "3072");
                 SelectStartsWith(cbCardBudget, "8192");
                 if (chkSeriesS != null) chkSeriesS.Checked = false;
             }
@@ -1050,8 +1034,9 @@ namespace LowVramLauncher
                 settings["small_cull_threshold"] = mode == "6g" ? "2" : (mode == "8g" ? "1.5" : "1");
                 settings["grass_lod"] = mode == "6g" ? "0.5" : (mode == "8g" ? "0.75" : "1");
                 settings["rt_directional_shadows"] = "low";
-                settings["rt_dynamic_shadows"] = "on";
+                settings["rt_dynamic_shadows"] = "off";
                 settings["rt_lod_light_shadows"] = "off";
+                settings["sync_interval"] = (cbFpsCap.SelectedItem != null && cbFpsCap.SelectedItem.ToString().StartsWith("30")) ? "2" : "1";
                 settings["bvh_quality"] = "low";
                 settings["mirror_quality"] = "low";
                 settings["particle_quality"] = "low";
@@ -1145,7 +1130,9 @@ namespace LowVramLauncher
             Directory.CreateDirectory(Path.Combine(baseDir, "cache"));
 
             var args = new List<string> { "run", "\"" + titleExe + "\"", "--execute" };
-            if (chkSeriesS.Checked && mode == "6g") { args.Add("--console"); args.Add("series-s"); }
+            bool isSeriesS = (mode == "series-s" || mode == "6g" || mode == "8g");
+            if (isSeriesS) { args.Add("--console"); args.Add("series-s"); }
+            else { args.Add("--console"); args.Add("series-x"); }
             if (!string.IsNullOrEmpty(streamMb) && streamMb != "default") { args.Add("--stream-budget"); args.Add(streamMb); }
             if (!string.IsNullOrEmpty(cardBudget)) { args.Add("--card-budget"); args.Add(cardBudget); }
             args.Add("--");
@@ -1183,10 +1170,10 @@ namespace LowVramLauncher
             runPsi.EnvironmentVariables["LARP_GOVERNOR"] = (chkGovernor == null || chkGovernor.Checked) ? "1" : "0";
             runPsi.EnvironmentVariables["LARP_DYNRES"] = "0";
             runPsi.EnvironmentVariables["LARP_VRS"] = "off";
-            runPsi.EnvironmentVariables["LARP_LOW_VRAM"] = mode;
-            runPsi.EnvironmentVariables["LARP_TEXHEAP_MB"] = mode == "6g" ? "32" : (mode == "8g" ? "48" : "64");
-            runPsi.EnvironmentVariables["LARP_MAX_TEX_DIM"] = mode == "6g" ? "1024" : "2048";
-            runPsi.EnvironmentVariables["LARP_PRELOAD_THREADS"] = "6";
+            runPsi.EnvironmentVariables["LARP_LOW_VRAM"] = isSeriesS ? "8g" : "high";
+            runPsi.EnvironmentVariables["LARP_TEXHEAP_MB"] = isSeriesS ? "24" : "32";
+            runPsi.EnvironmentVariables["LARP_MAX_TEX_DIM"] = isSeriesS ? "1024" : "2048";
+            runPsi.EnvironmentVariables["LARP_PRELOAD_THREADS"] = cbPreloadThreads != null && cbPreloadThreads.SelectedItem != null ? FirstToken(cbPreloadThreads.SelectedItem.ToString()) : "2";
             runPsi.EnvironmentVariables["LARP_PROMPTS"] = prompts;
             runPsi.EnvironmentVariables["LARP_CONTROLS"] = ctrlMode;
             runPsi.EnvironmentVariables["LARP_PANEL_SHOWN"] = chkPanelShown.Checked ? "1" : "0";
@@ -1196,14 +1183,17 @@ namespace LowVramLauncher
             runPsi.EnvironmentVariables["LARP_XMA_PRIORITY"] = "15";
             runPsi.EnvironmentVariables["LARP_AUDIO_LOCK"] = "1";
             runPsi.EnvironmentVariables["LARP_FORCE_STEREO"] = "1";
-            runPsi.EnvironmentVariables["LARP_FSR_FG_PROXY"] = "0";
-            runPsi.EnvironmentVariables["LARP_D3D12_DRED"] = "1";
+            runPsi.EnvironmentVariables["LARP_FSR_FG_PROXY"] = "1";
+            runPsi.EnvironmentVariables["LARP_KEEP_WORLD_LOAD"] = (chkKeepWorldLoad != null && chkKeepWorldLoad.Checked) ? "1" : "0";
+            if (chkHidePipelineBanner != null && chkHidePipelineBanner.Checked) runPsi.EnvironmentVariables["LARP_HIDE_PIPELINE_BANNER"] = "1";
+            runPsi.EnvironmentVariables["LARP_PIPELINE_WAIT_MS"] = "8";
             runPsi.EnvironmentVariables["LARP_HOST_RAM_FLOOR_MB"] = "1024";
             runPsi.EnvironmentVariables["LARP_DS_TRIGGERS"] = "1";
             runPsi.EnvironmentVariables["LARP_HEAP_NONUNIFORM"] = "default,3e7c51f5a390d0f0";
             runPsi.EnvironmentVariables["LARP_HEAP_FIRST_LANE"] = "0";
             runPsi.EnvironmentVariables["LARP_OWNED_SLAB"] = "0";
             Process.Start(runPsi);
+            if (chkAutoMinimize != null && chkAutoMinimize.Checked) this.WindowState = FormWindowState.Minimized;
             lblStatus.Text = "Juego iniciado!";
             if (barLaunch != null)
             {
