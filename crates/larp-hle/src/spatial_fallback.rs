@@ -274,6 +274,36 @@ where
     ret
 }
 
+#[cfg(windows)]
+fn boost_title_audio_thread() {
+    thread_local! {
+        static BOOSTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    BOOSTED.with(|b| {
+        if b.get() {
+            return;
+        }
+        b.set(true);
+        unsafe {
+            windows_sys::Win32::Media::timeBeginPeriod(1);
+            use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
+            let avrt = LoadLibraryA(b"avrt.dll\0".as_ptr());
+            if !avrt.is_null() {
+                if let Some(sym) = GetProcAddress(avrt, b"AvSetMmThreadCharacteristicsW\0".as_ptr()) {
+                    let f: unsafe extern "system" fn(*const u16, *mut u32) -> *mut c_void =
+                        std::mem::transmute(sym);
+                    let task: Vec<u16> = "Pro Audio\0".encode_utf16().collect();
+                    let mut idx: u32 = 0;
+                    let _ = f(task.as_ptr(), &mut idx);
+                }
+            }
+            use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority};
+            SetThreadPriority(GetCurrentThread(), 15);
+        }
+        tracing::info!("audio: title Spatial/WASAPI audio thread boosted to MMCSS Pro Audio + TIME_CRITICAL");
+    });
+}
+
 unsafe extern "system" fn hook_spatial_init(
     this: *mut c_void,
     device: *mut c_void,
@@ -281,6 +311,8 @@ unsafe extern "system" fn hook_spatial_init(
     device_changed: u32,
     config: *const c_void,
 ) -> u32 {
+    #[cfg(windows)]
+    boost_title_audio_thread();
     let orig_addr = ORIGINAL.load(Ordering::Acquire);
     if orig_addr == 0 {
         return 0;

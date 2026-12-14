@@ -3002,7 +3002,20 @@ pub(crate) fn present(
     let mut failure: Option<String> = None;
     let mut eval_invalid_param = false;
     let swap_chain = p.swap_chain.as_raw();
-    let frame_ms = p.step.as_secs_f32() * 1000.0;
+    let raw_frame_ms = p.step.as_secs_f32() * 1000.0;
+    let _ = crate::vice_opt::record_frame_ms_for_governor(raw_frame_ms);
+    static FG_PACE_FPS: OnceLock<f64> = OnceLock::new();
+    let pace_fps = *FG_PACE_FPS.get_or_init(|| {
+        std::env::var("VICE_FG_PACE_FPS")
+            .ok()
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .unwrap_or(0.0)
+    });
+    if pace_fps > 1.0 {
+        crate::vice_opt::pace_fg_frame(pace_fps);
+    }
+    let spike_reset = raw_frame_ms > 75.0;
+    let frame_ms = raw_frame_ms.clamp(4.0, 45.0);
     // The colour without the interface is only wanted where the interface is no
     // plane of the present ([`crate::hudless`]).
     let hudless = if over.is_empty() { hudless } else { None };
@@ -3113,7 +3126,7 @@ pub(crate) fn present(
                             planes: inputs.planes,
                             fov: inputs.fov,
                             frame_ms,
-                            reset,
+                            reset: reset || spike_reset,
                             position,
                             up,
                             right,

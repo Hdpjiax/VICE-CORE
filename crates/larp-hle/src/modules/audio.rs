@@ -238,7 +238,12 @@ fn env_switch_on_value(var: Option<&str>) -> bool {
 /// those pages resident. Off until asked; at most 1 GiB is locked.
 fn audio_lock() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| env_switch_on("LARP_AUDIO_LOCK"))
+    *ON.get_or_init(|| {
+        match std::env::var("LARP_AUDIO_LOCK") {
+            Ok(v) => !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"),
+            Err(_) => true, // VICE-CORE: keep APU/XMA audio pages pinned in working set by default
+        }
+    })
 }
 
 /// Locked APU heap bytes so far (`LARP_AUDIO_LOCK`).

@@ -1067,8 +1067,17 @@ static BREACHES: AtomicU64 = AtomicU64::new(0);
 /// Bytes of the arena committed now.
 static COMMITTED: AtomicU64 = AtomicU64::new(0);
 
+/// Consecutive refusal streak counter (VICE-CORE / #6659).
+/// When the title hammers the pager in a tight retry loop during VRAM/budget
+/// pressure, yielding every 16 refusals prevents CPU starvation of the render
+/// and audio threads (avoiding 9-15 FPS lockups).
+static REFUSAL_STREAK: AtomicU64 = AtomicU64::new(0);
+
 fn add(i: usize, n: u64) {
     FRAME[i].fetch_add(n, Relaxed);
+    if matches!(i, BLOCKS_CPU | BLOCKS_GPU | SMALL_PAGES) && n > 0 {
+        REFUSAL_STREAK.store(0, Relaxed);
+    }
 }
 
 /// A hand-out of `bytes` refused for the reason `i` ([`REFUSED_BUDGET`] or
@@ -1077,6 +1086,10 @@ fn refuse(i: usize, bytes: u64) {
     add(i, 1);
     REFUSED_TOTAL.fetch_add(1, Relaxed);
     add(if i == REFUSED_BUDGET { REFUSED_BUDGET_BYTES } else { REFUSED_ROOM_BYTES }, bytes);
+    let streak = REFUSAL_STREAK.fetch_add(1, Relaxed) + 1;
+    if streak >= 16 && (streak & 0xF) == 0 {
+        std::thread::yield_now();
+    }
 }
 
 /// Hand-outs refused since the start, for any reason: never reset, so a

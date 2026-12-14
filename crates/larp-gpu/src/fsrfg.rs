@@ -767,6 +767,7 @@ impl Context {
         if result != OK {
             return Err(format!("configuring returned FidelityFX {result}"));
         }
+        let _ = crate::vice_opt::record_frame_ms_for_governor(f.frame_ms);
         let prepare = Prepare {
             header: Header::new(ffx::DISPATCH_FRAMEGENERATION_PREPARE_V2),
             frame,
@@ -775,8 +776,10 @@ impl Context {
             render: f.render,
             jitter: f.jitter,
             vectors_scale: f.vectors_scale.map(|v| if v == 0.0 { 1.0 } else { v }),
-            frame_ms: f.frame_ms,
-            reset: f.reset,
+            // Clamp extreme frame-time spikes and reset optical-flow history on >75 ms hitches
+            // to prevent FSR 3.1 FG from over-extrapolating shadows/vehicles into double images.
+            frame_ms: f.frame_ms.clamp(4.0, 45.0),
+            reset: f.reset || f.frame_ms > 75.0,
             near: f.planes[0],
             far: f.planes[1],
             fov: f.fov,

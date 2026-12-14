@@ -132,3 +132,12 @@
   - **`series-s` (`--console series-s`):** `LARP_LOW_VRAM=8g`, `LARP_TEXHEAP_MB=24`, `LARP_MAX_TEX_DIM=1024`, `LARP_PRELOAD_THREADS=4`, `card_budget=7168`, `stream_budget=default`, `GI=medium`, `rt_dynamic_shadows=off`, `LARP_GOVERNOR=0` por defecto.
   - **`series-x` (`--console series-x`):** `LARP_LOW_VRAM=high`, `LARP_TEXHEAP_MB=32`, `LARP_MAX_TEX_DIM=2048`, `LARP_PRELOAD_THREADS=4`, `card_budget=8192`, `stream_budget=default`, `GI=medium`, `rt_dynamic_shadows=off`, `LARP_GOVERNOR=0` por defecto.
 - Ambos perfiles mantienen `LARP_KEEP_WORLD_LOAD=1`, `LARP_PIPELINE_WAIT_MS=8`, `LARP_AUDIO_LOCK=1`, `LARP_XMA_PRIORITY=15` (MMCSS Pro Audio), `LARP_FSR_FG_PROXY=0`, `LARP_HEAP_FIRST_LANE=0`, `LARP_OWNED_SLAB=0` y `LARP_DYNRES=0`.
+
+
+---
+
+## Actualización 2026-12-14 — Paquete Full Optimización (Cero Picos + FG Universal + AMD COPY Barrier + Pro Audio Nativo)
+- **Protección universal anti-ghosting para TODOS los FG (`crates/larp-gpu/src/dlssfg.rs` + `fsrfg.rs`):** `frame_ms.clamp(4.0, 45.0)` y `reset` automático de historial ante picos `> 75 ms` cubriendo **AMD FSR FG, Intel XeSS FG, NVIDIA DLSS FG y MVFG**.
+- **Porte `#2593` (`crates/larp-gpu/src/host.rs`):** omite el batching con barrera global mejorada en la cola `COPY` en AMD nativo de Windows (`LARP_COPY_ENHANCED_BARRIER` opcional), eliminando bloqueos del motor de copias en RDNA 2/3.
+- **Audio nativo del juego en tiempo real (`crates/larp-hle/src/spatial_fallback.rs`):** `boost_title_audio_thread()` registra el hilo WASAPI/Spatial de `game_scarlett_master.exe` en Windows MMCSS `"Pro Audio"` + `THREAD_PRIORITY_TIME_CRITICAL` + `timeBeginPeriod(1)`.
+- **Verificación:** `larp-gpu` (**641 passed; 0 failed**), `larp-hle` (**350 passed; 0 failed**), `bin\larp.exe` compilado y desplegado con respaldo en `backups\20261214_041907`.

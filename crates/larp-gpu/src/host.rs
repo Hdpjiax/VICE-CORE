@@ -9227,7 +9227,14 @@ impl Host {
             });
         };
         let mut first_list: Option<Small> = None;
-        if opt && count > 1 {
+        // #2593: Skip COPY-queue GLOBAL enhanced barrier batching on native AMD Windows
+        // by default to avoid AMD copy-engine stalls (override via LARP_COPY_ENHANCED_BARRIER).
+        let copy_enhanced_barrier = match std::env::var("LARP_COPY_ENHANCED_BARRIER").ok().as_deref().map(str::trim) {
+            Some("1" | "on" | "true") => true,
+            Some("0" | "off" | "false") => false,
+            _ => !(self.is_amd() && !on_wine()),
+        };
+        if opt && count > 1 && copy_enhanced_barrier {
             let Some((lease, list)) = self.copy_list() else {
                 fail(format_args!("no list for the copy queue"));
             };

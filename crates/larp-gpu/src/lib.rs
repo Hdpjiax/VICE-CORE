@@ -42,6 +42,7 @@ pub mod hwinfo;
 #[cfg(feature = "diagnostics")]
 mod passes;
 pub mod pager;
+pub mod vice_opt;
 pub mod pieces;
 /// Streamed mip levels on the card, under handles (in the title's memory's place).
 pub mod mips;
