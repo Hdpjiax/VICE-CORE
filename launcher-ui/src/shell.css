@@ -1771,3 +1771,133 @@ html[dir="rtl"] .select-native[data-option="resolution"]:has(option:checked:not(
 .version-picker p { color: var(--fg-subtle); line-height: 1.5; margin: 12px 0; }
 .version-picker .select-wrap { width: 100%; }
 .version-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; justify-content: flex-end; }
+
+
+
+
+
+
+/* === VICE CORE ORIGINAL REDESIGN === */
+/* Refined Graphite-Slate + Ice Blue Architecture — Zero Empty Space, Zero Neon Overload */
+:root {
+  --bg: #0b0e14 !important;
+  --bg-elevated: #111620 !important;
+  --surface: #171d2a !important;
+  --surface-hover: #1f2738 !important;
+  --border: #242d3f !important;
+  --border-strong: #33415c !important;
+  --fg: #f1f5f9 !important;
+  --fg-muted: #94a3b8 !important;
+  --fg-subtle: #64748b !important;
+  --accent: #38bdf8 !important;
+  --accent-fg: #08121c !important;
+  --ok: #34d399 !important;
+  --warn: #fbbf24 !important;
+  --danger: #f87171 !important;
+}
+
+.app-frame::before {
+  content: "";
+  display: block;
+  height: 2px;
+  width: 100%;
+  background: linear-gradient(90deg, #38bdf8, #818cf8);
+}
+
+.shell {
+  display: flex !important;
+  flex-direction: row-reverse !important;
+  grid-template-columns: none !important;
+  background: #0b0e14 !important;
+}
+
+/* 100% Full-Bleed Main Workspace — ZERO empty left gap */
+.shell > :not(.rail),
+.shell > :not(.rail) > * {
+  flex: 1 1 auto !important;
+  width: 100% !important;
+  max-width: none !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+}
+
+.rail {
+  width: 248px !important;
+  min-width: 248px !important;
+  max-width: 248px !important;
+  height: 100% !important;
+  margin: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  padding: 20px 14px !important;
+  background: #0e131c !important;
+  border-left: 1px solid #242d3f !important;
+  border-right: none !important;
+}
+
+.wordmark {
+  flex-direction: column !important;
+  align-items: flex-start !important;
+  padding: 0 8px 18px !important;
+  border-bottom: 1px solid #242d3f !important;
+  margin-bottom: 14px !important;
+}
+
+.wordmark-sub, .wordmark-by { display: none !important; }
+
+.wordmark-name {
+  font-style: normal !important;
+  font-size: 20px !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.14em !important;
+  color: #f8fafc !important;
+}
+
+.rail-nav {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 4px !important;
+  width: 100% !important;
+}
+
+.rail-nav .rail-item {
+  width: 100% !important;
+  padding: 9px 12px !important;
+  font-size: 13px !important;
+  border-radius: 8px !important;
+  border: 1px solid transparent !important;
+  justify-content: flex-start !important;
+  transition: background-color 140ms ease, color 140ms ease !important;
+}
+
+.rail-nav .rail-item.is-active,
+.rail-nav .rail-item[aria-current="page"] {
+  background: rgba(56, 189, 248, 0.12) !important;
+  border-color: rgba(56, 189, 248, 0.35) !important;
+  color: #38bdf8 !important;
+}
+
+.rail-links, .rail-promo, .rail-footer, a[href*="fluxer"], a[href*="ko-fi"] {
+  display: none !important;
+}
+
+.footer {
+  background: #0e131c !important;
+  border-top: 1px solid #242d3f !important;
+  padding: 10px 24px !important;
+}
+
+.btn-play,
+.btn-primary,
+.footer button.primary {
+  background: #38bdf8 !important;
+  color: #08121c !important;
+  border: none !important;
+  border-radius: 8px !important;
+  font-weight: 700 !important;
+}
+
+.btn-play:hover,
+.btn-primary:hover {
+  background: #7dd3fc !important;
+}
