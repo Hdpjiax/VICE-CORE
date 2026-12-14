@@ -855,7 +855,7 @@ namespace LowVramLauncher
                 SelectStartsWith(cbWater, "low");
                 SelectStartsWith(cbTexDetail, "1 level down");
                 SelectStartsWith(cbFpsCap, "60");
-                SelectStartsWith(cbStreamBudget, "3072");
+                SelectStartsWith(cbStreamBudget, "default");
                 SelectStartsWith(cbCardBudget, "8192");
                 if (chkSeriesS != null) chkSeriesS.Checked = false;
             }
@@ -1182,6 +1182,7 @@ namespace LowVramLauncher
             runPsi.EnvironmentVariables["LARP_FG_HUDLESS"] = "1";
             runPsi.EnvironmentVariables["LARP_XMA_PRIORITY"] = "15";
             runPsi.EnvironmentVariables["LARP_AUDIO_LOCK"] = "1";
+            runPsi.EnvironmentVariables["LARP_DSP_REVERB"] = "0";
             runPsi.EnvironmentVariables["LARP_FORCE_STEREO"] = "1";
             runPsi.EnvironmentVariables["LARP_FSR_FG_PROXY"] = "1";
             runPsi.EnvironmentVariables["LARP_KEEP_WORLD_LOAD"] = (chkKeepWorldLoad != null && chkKeepWorldLoad.Checked) ? "1" : "0";

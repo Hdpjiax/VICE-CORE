@@ -6,3 +6,7 @@ modmenu/core/target
 *.pdb
 *.log
 
+
+launcher-ui/node_modules/
+launcher-ui/dist/
+launcher-ui/src-tauri/target/
