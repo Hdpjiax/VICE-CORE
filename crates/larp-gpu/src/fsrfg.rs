@@ -768,6 +768,18 @@ impl Context {
             return Err(format!("configuring returned FidelityFX {result}"));
         }
         let _ = crate::vice_opt::record_frame_ms_for_governor(f.frame_ms);
+        // VICE-CORE: EMA-smooth frame_ms delivered to AMD FSR 3.1 FG so ±4 ms micro-jitter
+        // never makes optical-flow over-extrapolate shadows/vehicles into double images.
+        static FSR_EMA_MS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let clamped_ms = f.frame_ms.clamp(4.0, 45.0);
+        let spike_reset = f.reset || f.frame_ms > 55.0;
+        let prev_bits = FSR_EMA_MS.load(Relaxed);
+        let smooth_ms = if prev_bits == 0 || spike_reset {
+            clamped_ms
+        } else {
+            f32::from_bits(prev_bits) * 0.75 + clamped_ms * 0.25
+        };
+        FSR_EMA_MS.store(smooth_ms.to_bits(), Relaxed);
         let prepare = Prepare {
             header: Header::new(ffx::DISPATCH_FRAMEGENERATION_PREPARE_V2),
             frame,
@@ -776,15 +788,12 @@ impl Context {
             render: f.render,
             jitter: f.jitter,
             vectors_scale: f.vectors_scale.map(|v| if v == 0.0 { 1.0 } else { v }),
-            // Clamp extreme frame-time spikes and reset optical-flow history on >75 ms hitches
-            // to prevent FSR 3.1 FG from over-extrapolating shadows/vehicles into double images.
-            frame_ms: f.frame_ms.clamp(4.0, 45.0),
-            reset: f.reset || f.frame_ms > 75.0,
+            frame_ms: smooth_ms,
+            reset: spike_reset,
             near: f.planes[0],
             far: f.planes[1],
             fov: f.fov,
-            // As AMD's sample: the runtime's own unit.
-            meters: 0.0,
+            meters: 1.0,
             depth: ffx::resource(f.depth, ffx::STATE_COMPUTE_READ),
             vectors: ffx::resource(f.vectors, ffx::STATE_COMPUTE_READ),
             position: f.position,

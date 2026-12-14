@@ -5,7 +5,7 @@
 
 use std::sync::Mutex;
 
-const MIN_SCALE: f32 = 0.5;
+const MIN_SCALE: f32 = 0.65;
 const MAX_SCALE: f32 = 1.0;
 const STEP: f32 = 0.05;
 
@@ -84,7 +84,7 @@ fn step(s: &mut State, frametime_ms: f32, target_ms: f32, gpu_busy: Option<f32>)
         Some(busy) if busy <= 80.0 && frametime_ms < target_ms * 0.82 => {
             s.over = 0;
             s.headroom = s.headroom.saturating_add(1);
-            if s.headroom >= 12 && s.scale < MAX_SCALE {
+            if s.headroom >= 6 && s.scale < MAX_SCALE {
                 s.scale = (s.scale + STEP).min(MAX_SCALE);
                 s.headroom = 0;
             }
@@ -130,7 +130,7 @@ mod tests {
             over: 0,
             headroom: 0,
         };
-        for _ in 0..12 {
+        for _ in 0..6 {
             step(&mut s, 12.0, 16.7, Some(60.0));
         }
         assert!((s.scale - MIN_SCALE - STEP).abs() < 0.001);

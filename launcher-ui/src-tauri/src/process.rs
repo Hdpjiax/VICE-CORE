@@ -466,11 +466,9 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
 
     let launch = &config.launch;
     let saved_settings = crate::settings::load(&paths.data_dir).unwrap_or_default();
-    let xess_fg_mult = if saved_settings
-        .get("frame_generator")
-        .map(String::as_str)
-        == Some("xess")
-    {
+    let fg_gen = saved_settings.get("frame_generator").map(String::as_str);
+    let xess_fg_available = xess_dir.join("libxess_fg.dll").is_file();
+    let xess_fg_mult = if fg_gen == Some("xess") || (fg_gen == Some("mvfg") && xess_fg_available) {
         match saved_settings.get("frame_generation").map(String::as_str) {
             Some("2x") => Some("2"),
             Some("3x") => Some("3"),
@@ -529,8 +527,15 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         child.env("LARP_OWNED", owned.join(","));
     }
 
+    let rt_val = if launch.rt.eq_ignore_ascii_case("off") || launch.rt == "0" {
+        "0"
+    } else {
+        "hardware"
+    };
     child
-        .env("LARP_RT", "hardware")
+        .env("LARP_RT", rt_val)
+        .env("LARP_RT_FAST_TRACE", "1")
+        .env("VICE_RT_UPDATE_DIV", "2")
         .env(
             "LARP_SUBRENDER_WORKERS",
             launch.subrender_workers.to_string(),
@@ -556,7 +561,7 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         .env("LARP_DYNRES", "0")
         .env("LARP_KEEP_WORLD_LOAD", "1")
         .env("LARP_PIPELINE_WAIT_MS", "8")
-        .env("LARP_PRELOAD_THREADS", "4")
+        .env("LARP_PRELOAD_THREADS", "2")
         .env("LARP_CORES", "free")
         .env("LARP_KEEP_GAME_TAA", "0")
         .env("LARP_ANTILAG2", "0")
@@ -565,10 +570,17 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         .env("LARP_MFG_UNLOCKER", "0")
         .env("LARP_HOST_RAM_FLOOR_MB", "1024");
     let is_series_s = launch.console.eq_ignore_ascii_case("series-s");
-    child
-        .env("LARP_LOW_VRAM", if is_series_s { "8g" } else { "high" })
-        .env("LARP_TEXHEAP_MB", if is_series_s { "24" } else { "32" })
-        .env("LARP_MAX_TEX_DIM", if is_series_s { "1024" } else { "2048" });
+    // Only cap texture dimension on Series S; let larp auto-detect real DXGI VRAM
+    // budget instead of forcing LARP_LOW_VRAM=8g (which triggers 95% Critical pressure
+    // and AMD copyheaps CPU stalls on 12 GB GPUs).
+    if is_series_s {
+        child.env("LARP_MAX_TEX_DIM", "1024");
+    } else {
+        child.env("LARP_MAX_TEX_DIM", "2048");
+    }
+    if launch.card_budget.is_none() {
+        child.env("LARP_PACK_COPIES", "0");
+    }
     if !launch.resolution.is_empty() && launch.resolution != "default" {
         child.env("LARP_RESOLUTION", &launch.resolution);
     }
@@ -639,6 +651,21 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         child.env("LARP_DSTORAGE_CACHE_GB", cap.to_string());
     }
 
+    // VICE-CORE: Keep alias pool sharing and RDNA 2 flags; let cardmem decide copy packing
+    // automatically so 10-12 GB cards don't pay CPU mutex overhead on every 64 KiB copy.
+    child
+        .env("LARP_ALIAS_SHARE", "1")
+        .env("VICE_RDNA2_GLASS_SKIP", "1")
+        .env("VICE_AMD_SHADOW_OPT", "1");
+
+    let is_series_s = launch.console.eq_ignore_ascii_case("series-s");
+    if launch.kept_mips_mb.is_none() {
+        child.env("LARP_KEPT_MIPS_MB", if is_series_s { "128" } else { "256" });
+    }
+    child.env("LARP_RT_POSITIONS_MB", if is_series_s { "128" } else { "256" });
+
+    let effective_card_budget = launch.card_budget;
+
     child
         .arg("run")
         .arg(paths.game_dir.join(GAME_EXE))
@@ -646,7 +673,7 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         .args(["--console", &launch.console]);
     for (flag, value) in [
         ("--stream-budget", launch.stream_budget),
-        ("--card-budget", launch.card_budget),
+        ("--card-budget", effective_card_budget),
     ] {
         if let Some(value) = value {
             child.arg(flag).arg(value.to_string());

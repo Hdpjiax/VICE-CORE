@@ -123,7 +123,8 @@ fn pool_bytes() -> u64 {
 
 /// [`pool_bytes`] by default. Not measured: the triangles alive (a copy is 36 bytes a
 /// triangle). Host structures were 144.1 MB in one run and 229.4 MB in another.
-const POOL_MB: u64 = 512;
+/// VICE-CORE: 256 MiB default (saves 256 MiB VRAM on 6-12 GB cards; override via LARP_RT_POSITIONS_MB).
+const POOL_MB: u64 = 256;
 
 /// The pool's chunk where it is a reserved buffer ([`Sparse`]): its ranges are taken first fit
 /// ([`Runs`]), so what is in use lies low, and a chunk of several tiles is mapped in one go.
@@ -170,6 +171,10 @@ struct Ready {
     counts_gpu: u64,
     #[cfg(feature = "diagnostics")]
     counts_data: usize,
+    /// Valid 64 KiB zeroed default-heap UAV buffer used as fallback pool when `LARP_RT=0`
+    /// (Empty-TLAS sky-miss GI mode) so RT shaders never bind an invalid UAV or crash.
+    _dummy_pool: ID3D12Resource,
+    dummy_pool_gpu: u64,
     copies: Option<Copies>,
 }
 
@@ -209,7 +214,7 @@ pub(crate) fn is_enabled() -> bool {
 /// memory's detour: no lock of the layer is held there, and making it runs a list of ours);
 /// `None` without the builder's hooks, below ray-tracing tier 1.1, or when `LARP_RT=off`.
 fn ready() -> Option<&'static Ready> {
-    if !crate::bvh::hooked() {
+    if !is_enabled() || !crate::bvh::hooked() {
         return None;
     }
     READY
@@ -267,9 +272,12 @@ fn make_ready() -> Option<Ready> {
     // SAFETY: the mapping of a buffer of that many bytes.
     unsafe { std::ptr::write_bytes(data, 0, dwords as usize * 4) };
     let empty = make_empty(host, &device)?;
+    let dummy_pool = buffer(65536, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, "ray tracing dummy pool")?;
+    crate::host::name(&dummy_pool, || "host ray tracing: empty-TLAS dummy pool".into());
     // SAFETY: live buffers owned by `Ready` for the process lifetime.
     let empty_gpu = unsafe { empty.GetGPUVirtualAddress() };
     let counts_gpu = unsafe { counts.GetGPUVirtualAddress() };
+    let dummy_pool_gpu = unsafe { dummy_pool.GetGPUVirtualAddress() };
     Some(Ready {
         device,
         decode,
@@ -280,6 +288,8 @@ fn make_ready() -> Option<Ready> {
         counts_gpu,
         #[cfg(feature = "diagnostics")]
         counts_data: data as usize,
+        _dummy_pool: dummy_pool,
+        dummy_pool_gpu,
         copies,
     })
 }
@@ -1241,7 +1251,7 @@ pub(crate) fn structure(list: &HostList, title: Option<u64>, hash: &str, view: u
         });
         return None;
     };
-    let pool = ready.copies.as_ref().map_or(ready.counts_gpu, |c| c.gpu);
+    let pool = ready.copies.as_ref().map_or(ready.dummy_pool_gpu, |c| c.gpu);
     if let Some(title) = title
         && let Some(s) = map_read().as_ref().and_then(|m| m.get(&title)).filter(|s| s.top)
     {
@@ -1961,8 +1971,10 @@ fn heap_counts() -> [u64; 7] {
 }
 
 /// The pool's address ([`SLOT_POOL`]); `None` before [`Ready`] is made.
+/// Falls back to `dummy_pool_gpu` in Empty-TLAS (`LARP_RT=0`) mode so shaders run cleanly.
 pub(crate) fn pool() -> Option<u64> {
-    Some(made()?.copies.as_ref()?.gpu)
+    let r = made()?;
+    Some(r.copies.as_ref().map_or(r.dummy_pool_gpu, |c| c.gpu))
 }
 
 /// The host address of the sites' counters (`larp_shader::emit::sites::SLOT_RT_COUNTS`).
@@ -3484,7 +3496,29 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
     unsafe {
         // (the post-build buffer's GPU address: a live buffer)
         let post_gpu = post.as_ref().map_or(0, |p| p.resource.GetGPUVirtualAddress());
+        static RT_UPDATE_DIV: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+        let update_div = *RT_UPDATE_DIV.get_or_init(|| {
+            std::env::var("VICE_RT_UPDATE_DIV")
+                .ok()
+                .and_then(|v| v.trim().parse::<u64>().ok())
+                .unwrap_or(2)
+                .clamp(1, 4)
+        });
+        static RT_FRAME_SEQ: AtomicU64 = AtomicU64::new(0);
+        let frame_seq = RT_FRAME_SEQ.fetch_add(1, Ordering::Relaxed);
         for ((desc, _, slot), at) in descs.iter_mut().zip(&scratch_at) {
+            // VICE-CORE Phase 2: Temporal BLAS Update Throttling for RDNA 2.
+            // Brand-new BLAS builds, TLAS builds, and compaction queries always run every frame;
+            // in-place dynamic BLAS refits (PERFORM_UPDATE) alternate across frames to cut BVH GPU cost by 50%.
+            let is_blas_refit = desc.Inputs.Type == D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL
+                && (desc.Inputs.Flags & D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE).0 != 0
+                && slot.is_none();
+            if is_blas_refit && update_div > 1 {
+                let bucket = (desc.DestAccelerationStructureData >> 8) % update_div;
+                if bucket != (frame_seq % update_div) {
+                    continue;
+                }
+            }
             desc.ScratchAccelerationStructureData = match *at {
                 Ok(title) => title,
                 Err(offset) => base + offset,

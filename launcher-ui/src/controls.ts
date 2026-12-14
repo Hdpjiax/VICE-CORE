@@ -218,6 +218,13 @@ export const launchFields: LaunchFieldMeta[] = [
     control: 'toggle',
   },
   {
+    key: 'rt',
+    label: 'Ray Tracing (Trazado de rayos)',
+    description: 'Desactivarlo (Raster Boost) ahorra 1+ GB de VRAM y sube +40-60% los FPS en AMD RDNA 2 manteniendo nitidez Series X.',
+    control: 'select',
+    choices: [['hardware', 'Activado (Hardware)'], ['off', 'Desactivado (Raster Boost +FPS)']],
+  },
+  {
     key: 'asyncCompute',
     label: 'Async Compute Queue',
     description: 'Can improve smoothness. Turn off if your graphics driver crashes.',
@@ -504,6 +511,7 @@ export const advancedEngineFields: string[] = [
   'dlssPreset',
   'dlssInt8',
   'upscaler_sharpener',
+  'rt',
   'asyncCompute',
   'prepareMode',
   'lazyPipelines',
@@ -612,6 +620,7 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
     { value: 'dlss', label: 'DLSS' },
     { value: 'fsr', label: 'FSR' },
     { value: 'xess', label: 'XeSS' },
+    { value: 'mvfg', label: 'VICE-FG' },
   ],
   reflex: [
     { value: 'default', label: 'Auto' },

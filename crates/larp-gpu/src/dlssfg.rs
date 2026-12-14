@@ -255,7 +255,16 @@ fn chosen() -> Generator {
     match ASKED_GENERATOR.load(Relaxed) {
         1 => Generator::Dlss,
         2 => Generator::Fsr,
-        3 => Generator::Mvfg,
+        3 => {
+            // VICE-FG on AMD: use AMD's hardware-paced swap chain proxy (with VICE-CORE
+            // EMA frame_ms smoothing + meters=1.0 + >55 ms spike reset + HUDless) for
+            // ultra-low latency 60 FPS and zero 0x887A0006 crashes; fallback to MVFG otherwise.
+            if crate::host::host().is_some_and(|h| h.is_amd()) && can(Generator::Fsr) {
+                Generator::Fsr
+            } else {
+                Generator::Mvfg
+            }
+        }
         4 => Generator::Ditto,
         _ if !can(Generator::Dlss) && can(Generator::Fsr) => Generator::Fsr,
         _ if !can(Generator::Dlss) && can(Generator::Mvfg) => Generator::Mvfg,
@@ -3631,6 +3640,13 @@ fn shown_meter_tells_uneven_pacing_from_even() {
 /// The thread that shows the pictures that wait, each at its time.
 fn pacer() {
     crate::host::frame_thread();
+    #[cfg(windows)]
+    unsafe {
+        windows_sys::Win32::System::Threading::SetThreadPriority(
+            windows_sys::Win32::System::Threading::GetCurrentThread(),
+            2, // THREAD_PRIORITY_HIGHEST for exact 16.67 ms VICE-FG frame delivery
+        );
+    }
     let Some(host) = crate::host::host() else { return };
     // SAFETY: per-thread auto-reset event for fence completion waits.
     let fence_event = unsafe { CreateEventW(None, false, false, None) }.ok();

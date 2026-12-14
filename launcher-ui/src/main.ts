@@ -109,6 +109,7 @@ const TITLE_CASE: Values = {
   dlss: 'DLSS',
   fsr: 'FSR',
   xess: 'XeSS',
+  mvfg: 'VICE-FG',
   rcas: 'RCAS',
   cas: 'CAS',
   off: 'Off',

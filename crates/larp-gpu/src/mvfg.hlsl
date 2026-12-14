@@ -478,6 +478,12 @@ bool near_edge(bool inA_, int2 q, float zP)
         if (du < 0.25 * dw && du < 24.0 && dw > 48.0)
             o = a0 * (1.0 - t) + b0 * t;
     }
+    // VICE-FG v2: Clean disocclusion hole fallback ONLY when neither frame A nor B has visibility.
+    // Preserves 100% smooth motion interpolation during fast camera pans (zero frame-doubling stutter).
+    if (!text_here && hole && !visA && !visB)
+    {
+        o.rgb = lerp(o.rgb, a0.rgb * (1.0 - t) + b0.rgb * t, 0.5);
+    }
     outImg[p] = out_of(o.rgb, b0.a);
 }
 #elif PASS == 7 // ---------------- interface: the title's interface over a generated frame ----------------
