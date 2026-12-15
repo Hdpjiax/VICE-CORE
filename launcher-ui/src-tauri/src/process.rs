@@ -401,7 +401,11 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
             root.join("shader-replace").display()
         );
     };
-    child.env("LARP_SHADER_REPLACE", dir);
+    child
+        .env("LARP_SHADER_REPLACE", &dir)
+        .env("KOVAK_GAME_DIR", &paths.game_dir)
+        .env("KOVAK_CACHE_DIR", &paths.cache_dir)
+        .env("KOVAK_SHADER_REPLACE", &dir);
     if kind == Kind::Shaders {
         return Ok(child);
     }
@@ -682,6 +686,50 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     child.arg("--");
     if launch.skip_intro {
         child.arg("-skipToIIS");
+    }
+    // VICE-CORE v2.0 bridge: mirror safe LARP_* env vars to KOVAK_* (skipping
+    // LARP_MFG_UNLOCKER=0, LARP_CORES=free, and LARP_HOST_RAM_FLOOR_MB which would
+    // override Kovak's fast core placement or pass "0" as a DLL path), and enable
+    // only the verified-stable anti-stutter + audio + RDNA 2 stack.
+    let mirrored: Vec<(String, std::ffi::OsString)> = child
+        .get_envs()
+        .filter_map(|(k, v)| {
+            let ks = k.to_str()?;
+            let suffix = ks.strip_prefix("LARP_")?;
+            if matches!(
+                suffix,
+                "MFG_UNLOCKER" | "CORES" | "HOST_RAM_FLOOR_MB" | "KEEP_WORLD_LOAD"
+                | "PIPELINE_WAIT_MS" | "PRELOAD_THREADS" | "HEAP_FIRST_LANE" | "OWNED_SLAB"
+            ) {
+                return None;
+            }
+            Some((format!("KOVAK_{suffix}"), v?.to_os_string()))
+        })
+        .collect();
+    for (k, v) in mirrored {
+        child.env(k, v);
+    }
+    child
+        .env("KOVAK_DEFER_LISTS", "1")
+        .env("KOVAK_THIN_LARGEST_FIRST", "1")
+        .env("KOVAK_RT_FAST_TRACE", "1")
+        .env("KOVAK_BG_ECORES", "1")
+        .env("KOVAK_IN_WORLD_PIPELINE_WORKERS", "2")
+        .env("KOVAK_KEEP_DRAWN_PIPELINES", "0")
+        .env("KOVAK_SHED_DXIL", "1")
+        .env("KOVAK_INFLATE_CACHE_MB", "128")
+        .env("KOVAK_ARENA_KEEP", "64")
+        .env("KOVAK_DRIVER_CACHE_TRIM", "0")
+        .env("KOVAK_RESIDENCY_ALIAS_POOL", "1")
+        .env("KOVAK_HITCH_MS", "100")
+        .env("KOVAK_AUDIO_ASYNC", "1")
+        .env("KOVAK_AUDIO_PRIORITY", "1")
+        .env("KOVAK_AUDIO_BUFFER_MS", "120")
+        .env("KOVAK_XMA_HOLD_MS", "150")
+        .env("KOVAK_XMA_REFILL", "1")
+        .env("VICE_RT_UPDATE_DIV", "2");
+    if launch.card_budget.is_none() {
+        child.env("KOVAK_PACK_COPIES", "0");
     }
     Ok(child)
 }
