@@ -33,7 +33,9 @@ use crate::host::host;
 const ARENA: u64 = 16 << 20;
 /// An upload of more than this gets a buffer of its own.
 const ARENA_PIECE_MOST: u64 = 4 << 20;
-const IDLE_MS: u64 = 5_000;
+/// Default idle retention window for spare upload arenas (60 s, avoiding
+/// churn/hitches during gameplay; ported from vodka-rdna ff63505 #80).
+const IDLE_MS: u64 = 60_000;
 
 fn idle_ms() -> u64 {
     static MS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();

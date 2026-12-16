@@ -242,9 +242,21 @@ fn staging_override() -> Option<u64> {
     })
 }
 
+/// Machine-adaptive staging floor (bytes) so area-load decode bursts are not
+/// throttled to the console's 32 MiB limit on PCs with sufficient RAM (vodka-rdna ff63505 #80).
+fn staging_floor(ram_gib: Option<u64>) -> u64 {
+    match ram_gib {
+        Some(gb) if gb >= 20 => 128 << 20,
+        Some(gb) if gb >= 14 => 64 << 20,
+        Some(_) => STAGING,
+        None => 64 << 20,
+    }
+}
+
 /// The title asks for 32 MiB and stops if this fails.
 extern "system" fn set_staging_buffer_size(_: Factory, size: u32) -> HRESULT {
-    let effective = staging_override().unwrap_or_else(|| u64::from(size));
+    let floor = staging_floor(total_ram_gib());
+    let effective = staging_override().unwrap_or_else(|| u64::from(size).max(floor));
     tracing::debug!(requested = size, effective, "dstorage: staging buffer size");
     if let Some(scheduler) = scheduler() {
         scheduler.lock().staging = effective;
@@ -574,9 +586,7 @@ fn memory_cap(ram_gib: Option<u64>) -> usize {
     match ram_gib {
         Some(gb) if gb <= 16 => 4,
         Some(gb) if gb <= 24 => 6,
-        Some(gb) if gb <= 32 => 12,
-        Some(gb) if gb <= 64 => 16,
-        Some(_) => 24,
+        Some(_) => 8,
         None => 8,
     }
 }
@@ -585,7 +595,16 @@ fn memory_cap(ram_gib: Option<u64>) -> usize {
 const UMA_WORKER_CAP: usize = 4;
 
 fn dstorage_workers_for(ram_gib: Option<u64>, parallelism: usize, uma: bool) -> usize {
-    let capped = parallelism.max(1).min(memory_cap(ram_gib));
+    // Cap default workers so area-load decompression never saturates all 12 threads
+    // and stalls the render/present thread (vodka-rdna ff63505 #80).
+    let cpu_cap = if parallelism >= 12 {
+        8
+    } else if parallelism >= 8 {
+        (parallelism / 2).max(4)
+    } else {
+        parallelism.max(1)
+    };
+    let capped = cpu_cap.min(memory_cap(ram_gib));
     if uma { capped.min(UMA_WORKER_CAP) } else { capped }
 }
 
@@ -614,7 +633,7 @@ fn scheduler() -> Option<&'static Scheduler> {
                     next_id: 0,
                     next_seq: 0,
                     staged: 0,
-                    staging: staging_override().unwrap_or(STAGING),
+                    staging: staging_override().unwrap_or_else(|| staging_floor(total_ram_gib())),
                     starved: false,
                     blocked: None,
                     clock: [0; PRIORITY_CLASSES],
