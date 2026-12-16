@@ -91,12 +91,37 @@ fn info(source: Source, release: GitHubRelease, requested: Option<&str>) -> Resu
         );
         Ok(file)
     };
-    let zip = asset(ASSET_NAME)?;
-    let sums = asset(CHECKSUMS_NAME)?;
+    let zip = release
+        .assets
+        .iter()
+        .find(|a| a.name.eq_ignore_ascii_case(ASSET_NAME))
+        .or_else(|| {
+            release.assets.iter().find(|a| {
+                let n = a.name.to_ascii_lowercase();
+                n.starts_with("vice-core") && n.ends_with("win64.zip")
+            })
+        })
+        .with_context(|| format!("{tag} is missing {ASSET_NAME}"))?;
     ensure!(
-        (1..=MAX_RELEASE_ZIP).contains(&zip.size) && (1..=65536).contains(&sums.size),
+        zip.browser_download_url == format!("{page}/download/{tag}/{}", zip.name),
+        "Unexpected {} URL for {tag}",
+        zip.name
+    );
+    ensure!(
+        (1..=MAX_RELEASE_ZIP).contains(&zip.size),
         "Invalid release asset size"
     );
+    let sums = release
+        .assets
+        .iter()
+        .find(|a| a.name.eq_ignore_ascii_case(CHECKSUMS_NAME));
+    if let Some(s) = sums {
+        ensure!(
+            s.browser_download_url == format!("{page}/download/{tag}/{}", s.name),
+            "Unexpected {CHECKSUMS_NAME} URL for {tag}"
+        );
+        ensure!((1..=65536).contains(&s.size), "Invalid checksums asset size");
+    }
     let latest_version = tag[1..].to_owned();
     Ok(UpdateInfo {
         current_version: CURRENT_VERSION.to_owned(),
@@ -110,7 +135,7 @@ fn info(source: Source, release: GitHubRelease, requested: Option<&str>) -> Resu
         notes: release.body.unwrap_or_default(),
         asset_url: Some(zip.browser_download_url.clone()),
         asset_size: Some(zip.size),
-        checksums_url: Some(sums.browser_download_url.clone()),
+        checksums_url: sums.map(|s| s.browser_download_url.clone()),
         source: source.name().to_owned(),
     })
 }

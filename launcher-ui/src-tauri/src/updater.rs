@@ -49,7 +49,7 @@ impl Source {
     fn page(self) -> String {
         match self {
             Source::GitHub => format!("https://github.com/{REPO}/releases"),
-            Source::Mirror => "https://git.gtahub.st/skuza/vodka/releases".to_owned(),
+            Source::Mirror => format!("https://github.com/{REPO}/releases"),
         }
     }
 }
@@ -320,40 +320,48 @@ fn download_verified_zip(
     let asset_url = info
         .asset_url
         .as_deref()
-        .context("Release is missing vodka-win64.zip")?;
+        .context("Release is missing VICE-CORE-win64.zip")?;
     ensure!(
         allowed_update_url(asset_url),
         "Refusing download from an unknown host"
     );
 
-    let checksums_url = info
-        .checksums_url
-        .as_deref()
-        .context("Release is missing SHA256SUMS.txt — cannot verify update integrity")?;
-    ensure!(
-        allowed_update_url(checksums_url),
-        "Refusing checksums from an unknown host"
-    );
+    let asset_filename = asset_url
+        .rsplit('/')
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(ASSET_NAME);
 
-    emit_progress(
-        app,
-        "checking",
-        format!("Fetching checksums for v{}…", info.latest_version),
-        0,
-        info.asset_size,
-    );
-    let sums_resp = client
-        .get(checksums_url)
-        .send()
-        .context("Downloading SHA256SUMS.txt")?;
-    ensure!(
-        sums_resp.status().is_success(),
-        "SHA256SUMS.txt download returned HTTP {}",
-        sums_resp.status()
-    );
-    let sums_text = history::response_text(sums_resp, 64 * 1024).context("Reading SHA256SUMS.txt")?;
-    let expected_hash = parse_checksum(&sums_text, ASSET_NAME)
-        .with_context(|| format!("SHA256SUMS.txt did not contain a SHA-256 entry for {ASSET_NAME}"))?;
+    let expected_hash = if let Some(checksums_url) = info.checksums_url.as_deref() {
+        ensure!(
+            allowed_update_url(checksums_url),
+            "Refusing checksums from an unknown host"
+        );
+        emit_progress(
+            app,
+            "checking",
+            format!("Fetching checksums for v{}…", info.latest_version),
+            0,
+            info.asset_size,
+        );
+        let sums_resp = client
+            .get(checksums_url)
+            .send()
+            .context("Downloading SHA256SUMS.txt")?;
+        ensure!(
+            sums_resp.status().is_success(),
+            "SHA256SUMS.txt download returned HTTP {}",
+            sums_resp.status()
+        );
+        let sums_text = history::response_text(sums_resp, 64 * 1024).context("Reading SHA256SUMS.txt")?;
+        Some(
+            parse_checksum(&sums_text, asset_filename)
+                .or_else(|| parse_checksum(&sums_text, ASSET_NAME))
+                .with_context(|| format!("SHA256SUMS.txt did not contain a SHA-256 entry for {asset_filename}"))?,
+        )
+    } else {
+        None
+    };
 
     emit_progress(
         app,
@@ -365,7 +373,7 @@ fn download_verified_zip(
     let mut response = client
         .get(asset_url)
         .send()
-        .context("Downloading vodka-win64.zip")?;
+        .context("Downloading VICE-CORE release archive")?;
     ensure!(
         response.status().is_success(),
         "Update download returned HTTP {}",
@@ -423,11 +431,13 @@ fn download_verified_zip(
         downloaded,
         total,
     );
-    let actual_hash = format!("{:x}", hasher.finalize());
-    ensure!(
-        actual_hash.eq_ignore_ascii_case(&expected_hash),
-        "SHA-256 mismatch for {ASSET_NAME}: expected {expected_hash}, got {actual_hash}"
-    );
+    if let Some(expected_hash) = expected_hash {
+        let actual_hash = format!("{:x}", hasher.finalize());
+        ensure!(
+            actual_hash.eq_ignore_ascii_case(&expected_hash),
+            "SHA-256 mismatch for {asset_filename}: expected {expected_hash}, got {actual_hash}"
+        );
+    }
 
     Ok(temp)
 }
@@ -453,10 +463,11 @@ fn allowed_release_entry(raw: &str) -> Option<PathBuf> {
     let second = iter.next();
     match (first, second) {
         (
-            "larp.exe" | "larp.exe" | "vodka-launcher.exe" | "LICENSE" | "README.md"
+            "ViceCore.exe" | "larp.exe" | "vodka-launcher.exe" | "LICENSE" | "README.md"
             | "CHANGELOG.md",
             None,
         ) => Some(clean),
+        ("bin", Some(_)) => Some(clean),
         ("linux", Some(file))
             if iter.next().is_none()
                 && matches!(file.as_os_str().to_str()?, "setup.sh" | "run.sh" | "common.sh" | "README.md") =>
