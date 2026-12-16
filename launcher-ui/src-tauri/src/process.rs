@@ -558,7 +558,7 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         .env("LARP_HEAP_FIRST_LANE", "0")
         .env("LARP_KEEP_WORLD_LOAD", "1")
         .env("LARP_PIPELINE_WAIT_MS", "8")
-        .env("LARP_PRELOAD_THREADS", "2")
+        .env("LARP_PRELOAD_THREADS", "8")
         .env("LARP_CORES", "free")
         .env("LARP_KEEP_GAME_TAA", "0")
         .env("LARP_HOST_RAM_FLOOR_MB", "1024");

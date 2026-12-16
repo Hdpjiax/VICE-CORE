@@ -20,7 +20,10 @@ pub const MODE_OFF: u8 = 0;
 pub const MODE_AUTO: u8 = 1;
 pub const MODE_AGGRESSIVE: u8 = 2;
 
-static MODE: AtomicU8 = AtomicU8::new(MODE_AUTO);
+// Default to Off: live scale changes trigger a full title frame reset + FSR
+// context rebuild + transient VRAM spike (~1.5s hitch on RAGE). Users can still
+// opt in via F10 (`dynamic_resolution = auto|aggressive`) or `LARP_DYNRES=1`.
+static MODE: AtomicU8 = AtomicU8::new(MODE_OFF);
 static ENV_INITIALIZED: OnceLock<()> = OnceLock::new();
 /// Target frame budget in milliseconds, updated whenever `frame_rate` changes.
 /// Defaults to 33.33 ms (30 FPS native base -> 60 FPS with 2x FG).
@@ -33,7 +36,7 @@ fn ensure_env_initialized() {
                 "0" | "off" | "false" | "no" => MODE_OFF,
                 "2" | "aggressive" | "perf" | "performance" => MODE_AGGRESSIVE,
                 "1" | "on" | "true" | "auto" | "balanced" => MODE_AUTO,
-                _ => MODE_AUTO,
+                _ => MODE_OFF,
             };
             MODE.store(mode, Ordering::Relaxed);
         }

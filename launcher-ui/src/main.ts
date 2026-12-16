@@ -3446,7 +3446,7 @@ function setLaunchOptionValue(key: keyof LaunchOptions, value: string | boolean 
     saveTitleSetting('upscaler', 'fsr')
     saveTitleSetting('fsr_version', 'auto')
     saveTitleSetting('upscaler_mode', 'quality')
-    saveTitleSetting('dynamic_resolution', 'auto')
+    saveTitleSetting('dynamic_resolution', 'off')
     saveTitleSetting('frame_rate', '30')
     saveTitleSetting('frame_generator', 'xess')
     saveTitleSetting('frame_generation', '2x')

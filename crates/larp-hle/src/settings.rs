@@ -460,7 +460,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::RtFastTrace => larp_gpu::rt::set_fast_trace_mode(value.unwrap_or(0.0) as u8),
         Target::FsrVersion => larp_gpu::fsr::set_version_mode(value.unwrap_or(0.0) as u8),
         Target::HostVrs => larp_gpu::draw::set_host_vrs_mode(value.unwrap_or(1.0) as u8),
-        Target::DynamicResolution => larp_gpu::dynres::set_mode(value.unwrap_or(1.0) as u8),
+        Target::DynamicResolution => larp_gpu::dynres::set_mode(value.unwrap_or(0.0) as u8),
         Target::NvapiCvv => larp_gpu::nvapi::ask(value.is_some_and(|v| v >= 0.5)),
         Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
         Target::Language => {

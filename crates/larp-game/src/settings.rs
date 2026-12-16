@@ -108,7 +108,7 @@ impl Target {
             Target::RtFastTrace => Some("auto"),
             Target::FsrVersion => Some("auto"),
             Target::HostVrs => Some("off"),
-            Target::DynamicResolution => Some("auto"),
+            Target::DynamicResolution => Some("off"),
         }
     }
 
