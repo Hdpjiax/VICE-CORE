@@ -43,6 +43,8 @@ impl Face {
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Align {
     Left,
+    Right,
+    Center,
 }
 
 impl Canvas {
@@ -107,6 +109,8 @@ impl Canvas {
         let (w, h, mask) = (found.0, found.1, &found.2);
         let x0 = match align {
             Align::Left => x,
+            Align::Right => x - w as f32,
+            Align::Center => x - w as f32 * 0.5,
         }
         .round() as i32;
         // (Bahnschrift's letters sit higher in their cell: the same middle as Segoe UI's.)
@@ -146,6 +150,133 @@ impl Canvas {
             }
         }
         w as f32
+    }
+
+    /// Clean anti-aliased text without heavy drop-halo (for dark glass cards).
+    #[allow(clippy::too_many_arguments)]
+    pub fn text_clean(
+        &mut self,
+        x: f32,
+        y: f32,
+        size: f32,
+        weight: i32,
+        color: [u8; 3],
+        alpha: f32,
+        align: Align,
+        text: &str,
+    ) -> f32 {
+        let size = if weight >= 600 && size <= 18.0 * self.k {
+            size * FIGURES
+        } else {
+            size
+        };
+        let Some(found) = GDI.with(|g| {
+            let mut g = g.borrow_mut();
+            let g = g.get_or_insert_with(Gdi::new);
+            g.choose(if weight >= 600 { Face::Names } else { self.face });
+            g.cached(size, weight, text)
+        }) else {
+            return 0.0;
+        };
+        let (w, h, mask) = (found.0, found.1, &found.2);
+        let x0 = match align {
+            Align::Left => x,
+            Align::Right => x - w as f32,
+            Align::Center => x - w as f32 * 0.5,
+        }
+        .round() as i32;
+        let lower = if narrow_here(if weight >= 600 { Face::Names } else { self.face }) {
+            size * 0.08
+        } else {
+            0.0
+        };
+        let y0 = (y + lower).round() as i32;
+        for yy in 0..h {
+            for xx in 0..w {
+                let m = mask[(yy * w + xx) as usize];
+                if m > 0 {
+                    self.put(
+                        x0 + xx as i32,
+                        y0 + yy as i32,
+                        color,
+                        alpha * f32::from(m) / 255.0,
+                    );
+                }
+            }
+        }
+        w as f32
+    }
+
+    /// Anti-aliased filled rounded rectangle.
+    #[allow(clippy::too_many_arguments)]
+    pub fn rounded_rect(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, r: f32, color: [u8; 3], alpha: f32) {
+        let r = r.min((x1 - x0) * 0.5).min((y1 - y0) * 0.5).max(0.0);
+        let ix0 = (x0.floor() as i32).max(0);
+        let iy0 = (y0.floor() as i32).max(0);
+        let ix1 = (x1.ceil() as i32).min(self.w as i32);
+        let iy1 = (y1.ceil() as i32).min(self.h as i32);
+        let cx = (x0 + x1) * 0.5;
+        let cy = (y0 + y1) * 0.5;
+        let hx = (x1 - x0) * 0.5 - r;
+        let hy = (y1 - y0) * 0.5 - r;
+        for y in iy0..iy1 {
+            let dy = ((y as f32 + 0.5) - cy).abs() - hy;
+            for x in ix0..ix1 {
+                let dx = ((x as f32 + 0.5) - cx).abs() - hx;
+                let dist = (dx.max(0.0).powi(2) + dy.max(0.0).powi(2)).sqrt() + dx.max(dy).min(0.0) - r;
+                let cov = (0.5 - dist).clamp(0.0, 1.0);
+                if cov > 0.0 {
+                    self.put(x, y, color, alpha * cov);
+                }
+            }
+        }
+    }
+
+    /// Anti-aliased 1px rounded rectangle stroke.
+    #[allow(clippy::too_many_arguments)]
+    pub fn rounded_border(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, r: f32, thick: f32, color: [u8; 3], alpha: f32) {
+        let r = r.min((x1 - x0) * 0.5).min((y1 - y0) * 0.5).max(0.0);
+        let ix0 = (x0.floor() as i32 - 1).max(0);
+        let iy0 = (y0.floor() as i32 - 1).max(0);
+        let ix1 = (x1.ceil() as i32 + 1).min(self.w as i32);
+        let iy1 = (y1.ceil() as i32 + 1).min(self.h as i32);
+        let cx = (x0 + x1) * 0.5;
+        let cy = (y0 + y1) * 0.5;
+        let hx = (x1 - x0) * 0.5 - r;
+        let hy = (y1 - y0) * 0.5 - r;
+        let half_t = thick * 0.5;
+        for y in iy0..iy1 {
+            let dy = ((y as f32 + 0.5) - cy).abs() - hy;
+            for x in ix0..ix1 {
+                let dx = ((x as f32 + 0.5) - cx).abs() - hx;
+                let dist = (dx.max(0.0).powi(2) + dy.max(0.0).powi(2)).sqrt() + dx.max(dy).min(0.0) - r;
+                let ring = (half_t - dist.abs() + 0.5).clamp(0.0, 1.0);
+                if ring > 0.0 {
+                    self.put(x, y, color, alpha * ring);
+                }
+            }
+        }
+    }
+
+    /// Horizontal gradient bar (e.g. top signature accent strip).
+    #[allow(clippy::too_many_arguments)]
+    pub fn h_gradient(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, c0: [u8; 3], c1: [u8; 3], alpha: f32) {
+        let ix0 = (x0.floor() as i32).max(0);
+        let iy0 = (y0.floor() as i32).max(0);
+        let ix1 = (x1.ceil() as i32).min(self.w as i32);
+        let iy1 = (y1.ceil() as i32).min(self.h as i32);
+        let span = (x1 - x0).max(1.0);
+        for y in iy0..iy1 {
+            for x in ix0..ix1 {
+                let t = ((x as f32 - x0) / span).clamp(0.0, 1.0);
+                let col = [
+                    (f32::from(c0[0]) + (f32::from(c1[0]) - f32::from(c0[0])) * t).round() as u8,
+                    (f32::from(c0[1]) + (f32::from(c1[1]) - f32::from(c0[1])) * t).round() as u8,
+                    (f32::from(c0[2]) + (f32::from(c1[2]) - f32::from(c0[2])) * t).round() as u8,
+                ];
+                self.put(x, y, col, alpha);
+            }
+        }
     }
 }
 

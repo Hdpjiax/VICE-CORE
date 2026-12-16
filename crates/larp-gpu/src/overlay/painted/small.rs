@@ -1,91 +1,103 @@
-//! The small performance panel: one line in the style of the others, the frame rate (and with frame
-//! generation the rate shown), then unless hidden the frame time and the 1 % low.
+//! VICE-CORE v1.9.6 — Signature Mini Telemetry Pill (F9 Small mode)
+//! Sleek rounded dark-carbon glass pill with Electric Teal -> Sunset Coral
+//! top accent strip, VICE badge, FPS, FG badge, frametime (ms) and 1% low.
 
 use super::super::panels::{self, Part};
 use super::canvas::{Align, Canvas};
-use super::paint::{O_CYAN, O_LABEL, O_WHITE, Snapshot};
+use super::paint::Snapshot;
 
-/// The reference's height: layouts are drawn for a screen of this many pixels and scaled to the
-/// screen's own.
 const REF_H: f32 = 941.0;
 
-/// Reference units to pixels for a screen `height` high.
+const BG_PILL: [u8; 3] = [10, 14, 24];
+const BORDER_RIM: [u8; 3] = [44, 64, 96];
+const ACCENT_TEAL: [u8; 3] = [0, 229, 200];
+const ACCENT_CORAL: [u8; 3] = [255, 94, 98];
+const ACCENT_GOLD: [u8; 3] = [255, 190, 76];
+const TXT_WHITE: [u8; 3] = [245, 248, 255];
+const TXT_MUTED: [u8; 3] = [138, 154, 184];
+
 pub(super) fn scale(height: u32) -> f32 {
-    (height as f32 / REF_H).max(0.5)
+    (height as f32 / REF_H).max(0.55)
 }
 
-/// The small panel: one line in the medium panel's style, the frame rate (and with frame
-/// generation the rate shown), then unless hidden the frame time and the 1 % low.
 pub(super) fn paint(s: &Snapshot, height: u32) -> Canvas {
-    let k = scale(height) * panels::scale();
+    let k = (scale(height) * panels::scale()).clamp(0.55, 2.0);
     let mut parts: Vec<(String, i32, [u8; 3])> = vec![
-        (format!("{:.0}", s.fps), 600, O_WHITE),
-        ("FPS".into(), 400, O_LABEL),
+        ("VICE".into(), 600, ACCENT_TEAL),
+        ("·".into(), 400, BORDER_RIM),
+        (format!("{:.0}", s.fps), 700, TXT_WHITE),
+        ("FPS".into(), 400, TXT_MUTED),
     ];
     if s.generation.0 > 1 {
-        parts.push(("FG".into(), 400, O_LABEL));
-        parts.push((format!("{:.0}", s.screen_fps), 600, O_CYAN));
+        parts.push(("FG".into(), 600, ACCENT_TEAL));
+        parts.push((format!("{:.0}", s.screen_fps), 700, ACCENT_TEAL));
     }
     if panels::shows(Part::SmallDetail) {
-        parts.push((format!("{:.1}", s.frame_ms), 600, O_WHITE));
-        parts.push(("ms".into(), 400, O_LABEL));
+        let ms_col = if s.frame_ms > 50.0 {
+            ACCENT_CORAL
+        } else if s.frame_ms > 36.5 {
+            ACCENT_GOLD
+        } else {
+            TXT_WHITE
+        };
+        parts.push((format!("{:.1}", s.frame_ms), 700, ms_col));
+        parts.push(("ms".into(), 400, TXT_MUTED));
         if s.counted {
-            parts.push(("1%".into(), 400, O_LABEL));
-            parts.push((format!("{:.0}", s.low1_fps), 600, O_WHITE));
+            parts.push(("1%".into(), 400, TXT_MUTED));
+            parts.push((format!("{:.0}", s.low1_fps), 700, TXT_WHITE));
         }
     }
-    let size = 18.0;
-    let pad = 14.0;
-    let gaps: Vec<f32> = parts
-        .iter()
-        .enumerate()
-        .map(|(i, p)| {
-            if i == 0 {
-                0.0
-            } else if p.1 == 600
-                && parts[i - 1].1 == 400
-                && parts[i - 1].0 != "FG"
-                && parts[i - 1].0 != "1%"
-            {
-                14.0
+
+    let size = 16.5;
+    let pad_x = 14.0;
+    let h_ref = 36.0;
+    let h = (h_ref * k).ceil() as u32;
+
+    // First pass on a wide scratch canvas to measure exact content width
+    let mut measure = Canvas::new((1400.0 * k).ceil() as u32, h);
+    measure.k = k;
+    let mut x = pad_x + 12.0; // room for glowing status dot
+    let mut xs = Vec::with_capacity(parts.len());
+    for (i, (t, weight, _)) in parts.iter().enumerate() {
+        if i > 0 {
+            let gap = if t == "·" || parts[i - 1].0 == "·" {
+                7.0
+            } else if *weight >= 600 && parts[i - 1].1 == 400 && parts[i - 1].0 != "1%" {
+                13.0
             } else {
-                6.0
-            }
-        })
-        .collect();
-    // Drawn on a wide picture first, then cut to what it took: the same room at both ends.
-    let h = ((16.0 + 18.0) * k).ceil() as u32;
-    let mut c = Canvas::new((1400.0 * k).ceil() as u32, h);
+                5.5
+            };
+            x += gap;
+        }
+        xs.push(x);
+        let drawn_w = measure.text_clean(x * k, 0.0, size * k, *weight, TXT_WHITE, 0.0, Align::Left, t) / k;
+        x += drawn_w;
+    }
+
+    let w_ref = x + pad_x;
+    let w = (w_ref * k).ceil() as u32;
+    let mut c = Canvas::new(w, h);
     c.k = k;
-    let mut x = pad;
+
+    let bg_alpha = (0.76 + 0.16 * panels::opacity()).clamp(0.64, 0.94);
+
+    // Rounded dark-carbon glass pill + top Teal->Coral signature accent + subtle rim
+    c.rounded_rect(0.0, 0.0, w_ref * k, h_ref * k, 10.0 * k, BG_PILL, bg_alpha);
+    c.h_gradient(10.0 * k, 0.8 * k, (w_ref - 10.0) * k, 3.0 * k, ACCENT_TEAL, ACCENT_CORAL, 0.96);
+    c.rounded_border(0.5 * k, 0.5 * k, (w_ref - 0.5) * k, (h_ref - 0.5) * k, 10.0 * k, 1.0 * k, BORDER_RIM, 0.72);
+
+    // Glowing Teal status dot
+    c.rounded_rect((pad_x) * k, (h_ref * 0.5 - 3.0) * k, (pad_x + 6.0) * k, (h_ref * 0.5 + 3.0) * k, 3.0 * k, ACCENT_TEAL, 0.96);
+
     for (i, (t, weight, colour)) in parts.iter().enumerate() {
-        x += gaps[i];
-        // (Each text's middle on the box's: the figures are drawn larger than the size asked,
-        // `canvas::FIGURES`, and Bahnschrift sits a little lower in its cell.)
-        let (drawn, lift) = if *weight >= 600 {
-            (size * super::canvas::FIGURES, 1.5)
+        let drawn = if *weight >= 600 {
+            size * super::canvas::FIGURES
         } else {
-            (size, 0.0)
+            size
         };
-        let mid = (8.0 + 9.0) - lift;
-        x += c.text(
-            x * k,
-            (mid - drawn * 0.62) * k,
-            size * k,
-            *weight,
-            *colour,
-            1.0,
-            Align::Left,
-            t,
-        ) / k;
+        let y_top = (h_ref * 0.5 - drawn * 0.58) * k;
+        c.text_clean(xs[i] * k, y_top, size * k, *weight, *colour, 1.0, Align::Left, t);
     }
-    let w = (((x + pad) * k).ceil() as u32).min(c.w);
-    let mut out = Canvas::new(w, h);
-    out.k = k;
-    for row in 0..h {
-        let from = (row * c.w * 4) as usize;
-        let to = (row * w * 4) as usize;
-        out.px[to..to + (w * 4) as usize].copy_from_slice(&c.px[from..from + (w * 4) as usize]);
-    }
-    out
+
+    c
 }

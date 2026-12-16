@@ -279,9 +279,9 @@ impl Look {
         Look { scale: scale as f32, margin: MARGIN, row: ROW_H, border: true }
     }
 
-    /// The corner panel's: closer set, with no line around it.
+    /// The corner panel's: closer set, with a frosted Vice Neon Glass border.
     fn corner(scale: f32) -> Look {
-        Look { scale, margin: 12, row: 22, border: false }
+        Look { scale, margin: 14, row: 22, border: true }
     }
 
     /// A length before scaling, in the picture's pixels.
@@ -290,22 +290,28 @@ impl Look {
     }
 }
 
-const BACKGROUND: [u8; 3] = [16, 18, 24];
-const BORDER: [u8; 3] = [58, 74, 102];
-const TITLE_BAND: [u8; 3] = [26, 32, 46];
-const SELECTED_BAND: [u8; 3] = [36, 54, 86];
-const RULE: [u8; 3] = [46, 54, 70];
-const MARK: [u8; 3] = [238, 241, 246];
+// VICE-CORE v1.9.1 — Vice Neon Glass HUD palette
+const BACKGROUND: [u8; 3] = [9, 12, 22];
+const BACKGROUND_BOTTOM: [u8; 3] = [14, 18, 33];
+const BORDER: [u8; 3] = [44, 70, 114];
+const TITLE_BAND: [u8; 3] = [15, 22, 40];
+const SELECTED_BAND: [u8; 3] = [24, 48, 82];
+const SELECTED_ACCENT: [u8; 3] = [0, 240, 255];
+const RULE: [u8; 3] = [38, 52, 82];
+const CHART_WELL: [u8; 3] = [5, 8, 16];
+const ACCENT_CYAN: [u8; 3] = [0, 240, 255];
+const ACCENT_MAGENTA: [u8; 3] = [255, 46, 151];
+const MARK: [u8; 3] = [244, 248, 255];
 
 fn tone(tone: Tone) -> [u8; 3] {
     match tone {
-        Tone::Heading => [238, 241, 246],
-        Tone::Text => [214, 220, 230],
-        Tone::Dim => [128, 138, 152],
-        Tone::Value => [146, 210, 255],
-        Tone::Fixed => [228, 182, 100],
-        Tone::Now => [132, 204, 148],
-        Tone::Later => [212, 170, 112],
+        Tone::Heading => [246, 250, 255],
+        Tone::Text => [216, 226, 242],
+        Tone::Dim => [128, 146, 178],
+        Tone::Value => [0, 236, 255],
+        Tone::Fixed => [255, 184, 77],
+        Tone::Now => [46, 238, 166],
+        Tone::Later => [255, 76, 138],
         Tone::Rgb(colour) => colour,
     }
 }
@@ -365,20 +371,46 @@ fn raster(panel: &Panel, look: Look) -> Picture {
     let (width, height) = (px(w).max(1), px(h).max(1));
     let one = px(1).max(1);
     let mut pixels = vec![BACKGROUND; (width * height) as usize];
-    let mut fill = |x0: u32, y0: u32, x1: u32, y1: u32, colour: [u8; 3]| {
+    // Subtle obsidian-to-midnight vertical glass gradient across the panel.
+    for row_y in 0..height {
+        let t = row_y as f32 / height.max(1) as f32;
+        let grad = [
+            (f32::from(BACKGROUND[0]) + (f32::from(BACKGROUND_BOTTOM[0]) - f32::from(BACKGROUND[0])) * t).round() as u8,
+            (f32::from(BACKGROUND[1]) + (f32::from(BACKGROUND_BOTTOM[1]) - f32::from(BACKGROUND[1])) * t).round() as u8,
+            (f32::from(BACKGROUND[2]) + (f32::from(BACKGROUND_BOTTOM[2]) - f32::from(BACKGROUND[2])) * t).round() as u8,
+        ];
+        let start = (row_y * width) as usize;
+        pixels[start..start + width as usize].fill(grad);
+    }
+    let mut alpha_map = vec![218u8; (width * height) as usize];
+    // Signature 3px Vice Neon top accent strip: Electric Cyan -> Vice Magenta.
+    let strip_h = px(3).max(2).min(height);
+    for sy in 0..strip_h {
+        let row = (sy * width) as usize;
+        for sx in 0..width {
+            let t = sx as f32 / width.saturating_sub(1).max(1) as f32;
+            pixels[row + sx as usize] = [
+                (f32::from(ACCENT_CYAN[0]) + (f32::from(ACCENT_MAGENTA[0]) - f32::from(ACCENT_CYAN[0])) * t).round() as u8,
+                (f32::from(ACCENT_CYAN[1]) + (f32::from(ACCENT_MAGENTA[1]) - f32::from(ACCENT_CYAN[1])) * t).round() as u8,
+                (f32::from(ACCENT_CYAN[2]) + (f32::from(ACCENT_MAGENTA[2]) - f32::from(ACCENT_CYAN[2])) * t).round() as u8,
+            ];
+            alpha_map[row + sx as usize] = 252;
+        }
+    }
+    let mut fill_a = |x0: u32, y0: u32, x1: u32, y1: u32, colour: [u8; 3], a: u8| {
         let (x0, x1) = (x0.min(width), x1.min(width));
         for y in y0..y1.min(height) {
             let row = (y * width) as usize;
             if x0 < x1 {
                 pixels[row + x0 as usize..row + x1 as usize].fill(colour);
+                alpha_map[row + x0 as usize..row + x1 as usize].fill(a);
             }
         }
     };
     if look.border {
-        fill(0, 0, width, one, BORDER);
-        fill(0, height - one, width, height, BORDER);
-        fill(0, 0, one, height, BORDER);
-        fill(width - one, 0, width, height, BORDER);
+        fill_a(0, height - one, width, height, BORDER, 236);
+        fill_a(0, strip_h, one, height, BORDER, 236);
+        fill_a(width - one, strip_h, width, height, BORDER, 236);
     }
     let mut y = top(panel, &look);
     // Text, drawn once the bands are down: column, top before scaling, the
@@ -388,23 +420,33 @@ fn raster(panel: &Panel, look: Look) -> Picture {
         let rh = row_height(&row.band, &look);
         let (y0, y1) = (px(y), px(y + rh));
         match &row.band {
-            Band::Title => fill(one, y0, width - one, y1, TITLE_BAND),
-            Band::Selected => fill(px(look.margin / 2), y0, width - px(look.margin / 2), y1, SELECTED_BAND),
+            Band::Title => {
+                fill_a(one, y0.max(strip_h), width - one, y1, TITLE_BAND, 232);
+                fill_a(one, y1.saturating_sub(one), width - one, y1, BORDER, 240);
+            }
+            Band::Selected => {
+                let inset = px(look.margin / 2);
+                let pill_w = px(3).max(2);
+                fill_a(inset, y0, width - inset, y1, SELECTED_BAND, 240);
+                fill_a(inset, y0, inset + pill_w, y1, SELECTED_ACCENT, 250);
+            }
             Band::Rule => {
                 let line = px(y + rh / 2);
-                fill(px(look.margin), line, width - px(look.margin), line + one, RULE);
+                fill_a(px(look.margin), line, width - px(look.margin), line + one, RULE, 230);
             }
             Band::Bars(bars) => {
-                // A baseline, and the bars standing on it in slots of three
-                // (two of bar, one of gap) before scaling.
+                // Recessed dark chart well + baseline + color-graded neon frametime bars.
                 let (left, right) = (look.margin, w - look.margin);
                 let base = y + rh - 1;
-                fill(px(left), px(base), px(right), y1, RULE);
+                fill_a(px(left), y0, px(right), y1, CHART_WELL, 226);
+                let mid = px(y + rh / 2);
+                fill_a(px(left), mid, px(right), mid + one, [22, 32, 52], 226);
+                fill_a(px(left), px(base), px(right), y1, RULE, 238);
                 let shown = bars.len().min(((right - left) / 3) as usize);
                 let mut x = right - shown as u32 * 3;
                 for &(tall, tone_of) in &bars[bars.len() - shown..] {
                     let bar = (u32::from(tall) * (rh - 2) / 255).max(u32::from(tall > 0));
-                    fill(px(x), px(base - bar), px(x + 2), px(base), tone(tone_of));
+                    fill_a(px(x), px(base - bar), px(x + 2), px(base), tone(tone_of), 248);
                     x += 3;
                 }
                 y += rh;
@@ -414,17 +456,17 @@ fn raster(panel: &Panel, look: Look) -> Picture {
                 let (left, right) = (px(look.margin), px(w - look.margin));
                 let (top, bottom) = (px(y + 1), px(y + 1 + u32::from(*thick)));
                 let bottom = bottom.max(top + 1);
-                fill(left, top, right, bottom, RULE);
+                fill_a(left, top, right, bottom, RULE, 236);
                 let along = |at: u64| left + (at * u64::from(right - left) / u64::from(u16::MAX)) as u32;
                 let mut at = 0u64;
                 for &(len, colour) in parts {
                     let next = (at + u64::from(len)).min(u64::from(u16::MAX));
-                    fill(along(at), top, along(next), bottom, colour);
+                    fill_a(along(at), top, along(next), bottom, colour, 248);
                     at = next;
                 }
                 if let Some(mark) = mark {
                     let x = along(u64::from(*mark)).min(right - one);
-                    fill(x, y0, x + one, y1, MARK);
+                    fill_a(x, y0, x + one, y1, MARK, 250);
                 }
                 y += rh;
                 continue;
@@ -486,6 +528,7 @@ fn raster(panel: &Panel, look: Look) -> Picture {
                             pixels[at] = std::array::from_fn(|n| {
                                 (f32::from(under[n]) + (f32::from(colour[n]) - f32::from(under[n])) * cover).round() as u8
                             });
+                            alpha_map[at] = alpha_map[at].max((218.0 + 37.0 * cover).round() as u8);
                         }
                     }
                 }
@@ -510,6 +553,7 @@ fn raster(panel: &Panel, look: Look) -> Picture {
                                     (f32::from(under[n]) + (f32::from(colour[n]) - f32::from(under[n])) * cover).round()
                                         as u8
                                 });
+                                alpha_map[at] = alpha_map[at].max((218.0 + 37.0 * cover).round() as u8);
                             }
                         }
                     }
@@ -518,11 +562,46 @@ fn raster(panel: &Panel, look: Look) -> Picture {
             col += cw;
         }
     }
+    // Build RGBA buffer for true translucent glass blending on the GPU,
+    // with crisp 4px soft-rounded outer corners.
+    let rad = px(4).min(width / 4).min(height / 4) as f32;
+    let mut rgba = Vec::with_capacity(pixels.len());
+    for py in 0..height {
+        for px_i in 0..width {
+            let idx = (py * width + px_i) as usize;
+            let [r, g, b] = pixels[idx];
+            let mut a = alpha_map[idx];
+            if rad >= 2.0 {
+                let dx = if (px_i as f32) < rad {
+                    rad - px_i as f32 - 0.5
+                } else if (px_i as f32) >= width as f32 - rad {
+                    px_i as f32 - (width as f32 - rad) + 0.5
+                } else {
+                    0.0
+                };
+                let dy = if (py as f32) < rad {
+                    rad - py as f32 - 0.5
+                } else if (py as f32) >= height as f32 - rad {
+                    py as f32 - (height as f32 - rad) + 0.5
+                } else {
+                    0.0
+                };
+                if dx > 0.0 && dy > 0.0 {
+                    let dist = (dx * dx + dy * dy).sqrt();
+                    if dist > rad {
+                        let fade = (1.0 - (dist - rad)).clamp(0.0, 1.0);
+                        a = (f32::from(a) * fade).round() as u8;
+                    }
+                }
+            }
+            rgba.push([r, g, b, a]);
+        }
+    }
     Picture {
         width,
         height,
         pixels,
-        rgba: None,
+        rgba: Some(rgba),
     }
 }
 

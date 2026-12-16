@@ -4,6 +4,7 @@
 //! VIctory and Darner (`painted/*`).
 
 mod canvas;
+pub(super) mod medium;
 mod paint;
 mod small;
 
@@ -154,8 +155,7 @@ fn paint_loop(from: Receiver<Snapshot>) {
         if RECORDER.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
             continue;
         }
-        let mut canvas = small::paint(&s, s.height);
-        shade(&mut canvas.px, canvas.w, |_| 0.9 * super::panels::opacity());
+        let canvas = small::paint(&s, s.height);
         let strip = Arc::new((canvas.w, canvas.h, straight(&canvas.px)));
         // Under the record's lock, which a change of size takes: a picture made as the panel is
         // hidden is not shown after.

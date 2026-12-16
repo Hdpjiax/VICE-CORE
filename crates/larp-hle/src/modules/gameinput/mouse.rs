@@ -2609,6 +2609,21 @@ pub fn handle_window_message(
             set_capture(hwnd, false);
         }
         let foreground = !hwnd.is_null() && unsafe { wm::GetForegroundWindow() == hwnd };
+        if crate::settings::is_open() {
+            if message == wm::WM_MOUSEWHEEL || message == wm::WM_MOUSEHWHEEL {
+                let delta = ((wparam >> 16) as u16) as i16 as i32;
+                crate::settings::add_wheel_delta(delta, message == wm::WM_MOUSEHWHEEL);
+                return true;
+            }
+            if message == wm::WM_SETCURSOR && (lparam as u16) == wm::HTCLIENT as u16 {
+                unsafe {
+                    while wm::ShowCursor(1) < 0 {}
+                    wm::SetCursor(wm::LoadCursorW(std::ptr::null_mut(), wm::IDC_ARROW));
+                }
+                return true;
+            }
+            return false;
+        }
         if should_hide_pad_cursor(message, lparam, foreground) {
             unsafe { wm::SetCursor(std::ptr::null_mut()) };
             return true;
@@ -2647,6 +2662,18 @@ pub fn handle_window_message(
             && owns_window_focus(capture_hwnd(), raw_input_hwnd(), target)
         {
             MENU_CAPTURE.store(MENU_CAP_OPEN, Ordering::Relaxed);
+        }
+        if message == wm::WM_MOUSEWHEEL || message == wm::WM_MOUSEHWHEEL {
+            let delta = ((wparam >> 16) as u16) as i16 as i32;
+            crate::settings::add_wheel_delta(delta, message == wm::WM_MOUSEHWHEEL);
+            return true;
+        }
+        if message == wm::WM_SETCURSOR && (lparam as u16) == wm::HTCLIENT as u16 {
+            unsafe {
+                while wm::ShowCursor(1) < 0 {}
+                wm::SetCursor(wm::LoadCursorW(std::ptr::null_mut(), wm::IDC_ARROW));
+            }
+            return true;
         }
     }
     if on_map {

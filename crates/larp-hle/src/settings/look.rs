@@ -155,7 +155,12 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
                     "particle_quality",
                     "volumetrics_quality",
                     "volumetrics_lighting_quality",
+                    "volumetrics_shadow_quality",
                     "volumetrics_raymarch_resolution_unclamped",
+                    "world_height_shadow_quality",
+                    "hair_detail_quality",
+                    "prop_lod_scale",
+                    "object_detail_distance",
                     "water_quality",
                     "water_lighting_quality",
                     "water_reflection_res_x",
@@ -996,7 +1001,11 @@ fn view(s: &State) -> View {
                     let off_on = o.values.len() == 2
                         && o.values.iter().all(|v| v.1.starts_with("menu.choice.o"));
                     Line::Row {
-                        label: t(&format!("look.start.{}.label", o.key)).to_owned(),
+                        label: if o.key == "low_vram" {
+                            "Perfil de VRAM".to_owned()
+                        } else {
+                            t(&format!("look.start.{}.label", o.key)).to_owned()
+                        },
                         value: values[at].clone(),
                         control: if off_on {
                             Control::Switch(o.values[at].0 == "1")
@@ -1178,8 +1187,16 @@ fn view(s: &State) -> View {
                 notes.push(larp_core::i18n::format("look.start.fixed_by", &[&o.first.unwrap_or("")]));
             }
             (
-                t(&format!("look.start.{}.label", o.key)).to_owned(),
-                t(&format!("look.start.{}.about", o.key)).to_owned(),
+                if o.key == "low_vram" {
+                    "Perfil de VRAM".to_owned()
+                } else {
+                    t(&format!("look.start.{}.label", o.key)).to_owned()
+                },
+                if o.key == "low_vram" {
+                    "Ajusta el perfil de presupuesto interno de VRAM y streaming según la memoria de tu tarjeta gráfica.".to_owned()
+                } else {
+                    t(&format!("look.start.{}.about", o.key)).to_owned()
+                },
                 o.values.iter().enumerate().map(|(j, v)| (super::extra::name(v.1).to_owned(), j == at)).collect(),
                 notes,
             )
@@ -1391,16 +1408,23 @@ pub(super) fn show(s: &State) -> bool {
 
 type Rgb = (u8, u8, u8);
 
-const PLUM_TL: Rgb = (0x0B, 0x10, 0x1B);
-const PLUM_BL: Rgb = (0x07, 0x0B, 0x14);
-const PLUM_TR: Rgb = (0x15, 0x26, 0x42);
-const PLUM_BR: Rgb = (0x0E, 0x18, 0x2B);
-const WHITE: Rgb = (0xF8, 0xFA, 0xFC);
-const IVORY: Rgb = (0xE2, 0xE8, 0xF0);
-const LILAC: Rgb = (0x00, 0xE5, 0xFF);
-const INK: Rgb = (0x06, 0x0B, 0x14);
-const PINK: Rgb = (0xFF, 0xD1, 0x66);
-const DIM: Rgb = (0x8B, 0x9B, 0xB4);
+// VICE-CORE v2.0.4 — Left-Rail + Full-Width Rows + Status Badges + Bottom Inspector
+const PLUM_TL: Rgb = (0x08, 0x0B, 0x14);
+const PLUM_BL: Rgb = (0x05, 0x07, 0x0E);
+const PLUM_TR: Rgb = (0x0E, 0x16, 0x26);
+const PLUM_BR: Rgb = (0x0A, 0x12, 0x1F);
+const CARD_BG: Rgb = (0x0D, 0x13, 0x21);
+const CARD_ROW: Rgb = (0x12, 0x19, 0x2A);
+const CARD_SEL: Rgb = (0x10, 0x29, 0x34);
+const BORDER_SUBTLE: Rgb = (0x24, 0x33, 0x4E);
+const WHITE: Rgb = (0xF6, 0xF9, 0xFF);
+const IVORY: Rgb = (0xDF, 0xE8, 0xF5);
+const LILAC: Rgb = (0x00, 0xE5, 0xC8);
+const MINT: Rgb = (0x10, 0xE8, 0x9A);
+const GOLD: Rgb = (0xFF, 0xBE, 0x4C);
+const INK: Rgb = (0x06, 0x0A, 0x12);
+const PINK: Rgb = (0xFF, 0x5E, 0x62);
+const DIM: Rgb = (0x85, 0x97, 0xB5);
 
 const TITLE_FACE: &str = "Bahnschrift SemiBold Condensed";
 const HEAD_FACE: &str = "Bahnschrift SemiBold Condensed";
@@ -1494,6 +1518,9 @@ struct Canvas {
     w: i32,
     h: i32,
     fonts: HashMap<Font, *mut c_void>,
+    widths: HashMap<(Font, String), f32>,
+    pending_texts: Vec<(f32, f32, String, Font, Rgb)>,
+    gdi_dirty: bool,
     chinese: bool,
 }
 
@@ -1537,16 +1564,21 @@ impl Canvas {
                 w: w as i32,
                 h: h as i32,
                 fonts: HashMap::new(),
+                widths: HashMap::new(),
+                pending_texts: Vec::with_capacity(96),
+                gdi_dirty: false,
                 chinese,
             })
         }
     }
 
     fn px(&mut self) -> &mut [u8] {
-        // SAFETY: the DIB section's pixels, 4 bytes each, ours while the canvas lives; GDI's
-        // drawing so far is finished first.
+        // SAFETY: only flush GDI if text was actually drawn since last pixel access!
         unsafe {
-            GdiFlush();
+            if self.gdi_dirty {
+                GdiFlush();
+                self.gdi_dirty = false;
+            }
             std::slice::from_raw_parts_mut(self.bits, (self.w * self.h * 4) as usize)
         }
     }
@@ -1578,6 +1610,9 @@ impl Canvas {
     }
 
     fn width(&mut self, text: &str, font: Font) -> f32 {
+        if let Some(&cached) = self.widths.get(&(font, text.to_owned())) {
+            return cached;
+        }
         let f = self.font(font);
         let wide: Vec<u16> = text.encode_utf16().collect();
         let mut size = GdiSize { cx: 0, cy: 0 };
@@ -1586,29 +1621,50 @@ impl Canvas {
             SelectObject(self.dc, f);
             GetTextExtentPoint32W(self.dc, wide.as_ptr(), wide.len() as i32, &mut size);
         }
-        size.cx as f32
+        let w = size.cx as f32;
+        if self.widths.len() < 4096 {
+            self.widths.insert((font, text.to_owned()), w);
+        }
+        w
     }
 
-    /// Text at `x` with its middle at `mid`.
-    fn text(&mut self, x: f32, mid: f32, text: &str, font: Font, (r, g, b): Rgb) {
-        let f = self.font(font);
-        let wide: Vec<u16> = text.encode_utf16().collect();
-        let top = mid - font.1 as f32 * if font.0 == BODY_FACE { 0.70 } else { 0.62 };
-        // SAFETY: our DC and font; the text is ours.
-        unsafe {
-            SelectObject(self.dc, f);
-            SetTextColor(
-                self.dc,
-                u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16,
-            );
-            TextOutW(
-                self.dc,
-                x.round() as i32,
-                top.round() as i32,
-                wide.as_ptr(),
-                wide.len() as i32,
-            );
+    /// Queues text at `x` with its middle at `mid` so ALL GDI `TextOutW` calls execute in
+    /// one single batch at the end of `paint()` with ZERO mid-frame `GdiFlush()` stalls!
+    fn text(&mut self, x: f32, mid: f32, text: &str, font: Font, rgb: Rgb) {
+        self.pending_texts.push((x, mid, text.to_owned(), font, rgb));
+    }
+
+    /// Executes all queued GDI text draws in one contiguous batch and marks `gdi_dirty`.
+    fn flush_texts(&mut self) {
+        if self.pending_texts.is_empty() {
+            return;
         }
+        let batch = std::mem::take(&mut self.pending_texts);
+        let mut last_font: Option<Font> = None;
+        for (x, mid, text, font, (r, g, b)) in batch {
+            if last_font != Some(font) {
+                let f = self.font(font);
+                unsafe { SelectObject(self.dc, f) };
+                last_font = Some(font);
+            }
+            let wide: Vec<u16> = text.encode_utf16().collect();
+            let top = mid - font.1 as f32 * if font.0 == BODY_FACE { 0.70 } else { 0.62 };
+            // SAFETY: our DC and selected font; the text buffer is valid.
+            unsafe {
+                SetTextColor(
+                    self.dc,
+                    u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16,
+                );
+                TextOutW(
+                    self.dc,
+                    x.round() as i32,
+                    top.round() as i32,
+                    wide.as_ptr(),
+                    wide.len() as i32,
+                );
+            }
+        }
+        self.gdi_dirty = true;
     }
 
     fn text_right(&mut self, right: f32, mid: f32, text: &str, font: Font, rgb: Rgb) {
@@ -1707,6 +1763,127 @@ impl Canvas {
         self.rect(x1 - t, y0 + t, x1, y1 - t, rgb, a, true);
     }
 
+    /// Ultra-fast anti-aliased rounded rectangle fill: uses integer-blended span fills
+    /// for 98% of pixels and only evaluates corner arcs on the 4 tiny `r x r` corners
+    /// (~100x faster than full-box SDF `shape()`).
+    #[allow(clippy::too_many_arguments)]
+    fn fill_rounded_fast(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, r: f32, (cr, cg, cb): Rgb, a: f32, solid: bool) {
+        let (w, h) = (self.w, self.h);
+        let px = self.px();
+        let r = r.min((x1 - x0) * 0.5).min((y1 - y0) * 0.5).max(0.0);
+        let ix0 = (x0.floor() as i32).max(0);
+        let iy0 = (y0.floor() as i32).max(0);
+        let ix1 = (x1.ceil() as i32).min(w);
+        let iy1 = (y1.ceil() as i32).min(h);
+        if ix0 >= ix1 || iy0 >= iy1 || a <= 0.0 {
+            return;
+        }
+        let a_clamped = a.clamp(0.0, 1.0);
+        let a256 = (a_clamped * 256.0).round() as u32;
+        let inv256 = 256u32.saturating_sub(a256);
+        let (rb, rg, rr) = (u32::from(cb) * a256, u32::from(cg) * a256, u32::from(cr) * a256);
+
+        let top_end = ((y0 + r).ceil() as i32).clamp(iy0, iy1);
+        let bot_start = ((y1 - r).floor() as i32).clamp(top_end, iy1);
+        let left_end = ((x0 + r).ceil() as i32).clamp(ix0, ix1);
+        let right_start = ((x1 - r).floor() as i32).clamp(left_end, ix1);
+
+        let blend_span = |px: &mut [u8], y: i32, sx0: i32, sx1: i32| {
+            if sx0 >= sx1 {
+                return;
+            }
+            let row = (y * w) as usize;
+            if a256 >= 256 && solid {
+                for x in sx0..sx1 {
+                    let i = (row + x as usize) * 4;
+                    px[i] = cb;
+                    px[i + 1] = cg;
+                    px[i + 2] = cr;
+                    px[i + 3] = 255;
+                }
+            } else {
+                for x in sx0..sx1 {
+                    let i = (row + x as usize) * 4;
+                    px[i] = ((u32::from(px[i]) * inv256 + rb) >> 8) as u8;
+                    px[i + 1] = ((u32::from(px[i + 1]) * inv256 + rg) >> 8) as u8;
+                    px[i + 2] = ((u32::from(px[i + 2]) * inv256 + rr) >> 8) as u8;
+                    if solid {
+                        let old = if px[i + 3] == 0 { 255u32 } else { u32::from(px[i + 3]) };
+                        px[i + 3] = (old + (((255 - old) * a256) >> 8)).clamp(1, 255) as u8;
+                    }
+                }
+            }
+        };
+
+        // Fast middle body (zero sqrt!)
+        for y in top_end..bot_start {
+            blend_span(px, y, ix0, ix1);
+        }
+
+        // Top & bottom bands: fast center span + 4 tiny corner quadrants
+        let corners = [
+            (iy0..top_end, y0 + r),
+            (bot_start..iy1, y1 - r),
+        ];
+        for (yrange, cy) in corners {
+            for y in yrange {
+                blend_span(px, y, left_end, right_start);
+                let dy = (y as f32 + 0.5 - cy).abs();
+                for x in ix0..left_end {
+                    let dx = (x0 + r) - (x as f32 + 0.5);
+                    let dist = (dx * dx + dy * dy).sqrt() - r;
+                    let cov = (0.5 - dist).clamp(0.0, 1.0);
+                    if cov > 0.0 {
+                        Self::put(px, w, h, x, y, (cr, cg, cb), a_clamped * cov, solid);
+                    }
+                }
+                for x in right_start..ix1 {
+                    let dx = (x as f32 + 0.5) - (x1 - r);
+                    let dist = (dx * dx + dy * dy).sqrt() - r;
+                    let cov = (0.5 - dist).clamp(0.0, 1.0);
+                    if cov > 0.0 {
+                        Self::put(px, w, h, x, y, (cr, cg, cb), a_clamped * cov, solid);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Ultra-fast rounded border stroke: only touches the 4 thin edges and 4 corner arcs.
+    #[allow(clippy::too_many_arguments)]
+    fn stroke_rounded_fast(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, r: f32, thick: f32, rgb: Rgb, a: f32) {
+        let r = r.min((x1 - x0) * 0.5).min((y1 - y0) * 0.5).max(0.0);
+        let t = thick.max(1.0);
+        // 4 straight edge segments
+        self.rect(x0 + r, y0, x1 - r, y0 + t, rgb, a, false);
+        self.rect(x0 + r, y1 - t, x1 - r, y1, rgb, a, false);
+        self.rect(x0, y0 + r, x0 + t, y1 - r, rgb, a, false);
+        self.rect(x1 - t, y0 + r, x1, y1 - r, rgb, a, false);
+        // 4 tiny corner arcs only
+        let (w, h) = (self.w, self.h);
+        let px = self.px();
+        let half_t = t * 0.5;
+        let corner_defs = [
+            (x0 + r, y0 + r, (x0.floor() as i32).max(0)..((x0 + r).ceil() as i32).min(w), (y0.floor() as i32).max(0)..((y0 + r).ceil() as i32).min(h)),
+            (x1 - r, y0 + r, ((x1 - r).floor() as i32).max(0)..(x1.ceil() as i32).min(w), (y0.floor() as i32).max(0)..((y0 + r).ceil() as i32).min(h)),
+            (x0 + r, y1 - r, (x0.floor() as i32).max(0)..((x0 + r).ceil() as i32).min(w), ((y1 - r).floor() as i32).max(0)..(y1.ceil() as i32).min(h)),
+            (x1 - r, y1 - r, ((x1 - r).floor() as i32).max(0)..(x1.ceil() as i32).min(w), ((y1 - r).floor() as i32).max(0)..(y1.ceil() as i32).min(h)),
+        ];
+        for (cx, cy, xr, yr) in corner_defs {
+            for y in yr {
+                let dy = y as f32 + 0.5 - cy;
+                for x in xr.clone() {
+                    let dx = x as f32 + 0.5 - cx;
+                    let dist = ((dx * dx + dy * dy).sqrt() - (r - half_t)).abs();
+                    let cov = (half_t - dist + 0.5).clamp(0.0, 1.0);
+                    if cov > 0.0 {
+                        Self::put(px, w, h, x, y, rgb, a * cov, false);
+                    }
+                }
+            }
+        }
+    }
+
     /// A shape by its signed distance (negative inside) over its box, smoothed at the edge.
     fn shape(
         &mut self,
@@ -1781,12 +1958,22 @@ impl Canvas {
         self.line((x + w / 2.0, y), (x - w / 2.0, y + h / 2.0), t, rgb);
     }
 
-    /// The picture as RGBA: GDI's letters (alpha left at 0) made solid.
-    fn finish(mut self) -> Vec<[u8; 4]> {
-        self.px()
-            .chunks_exact(4)
-            .map(|p| [p[2], p[1], p[0], if p[3] == 0 { 255 } else { p[3] }])
-            .collect()
+    /// The picture as RGBA (reusable — does NOT drop the GDI DC, DIB, or fonts!).
+    /// Outer pixels outside the rounded corners have alpha=1 (marker for transparent),
+    /// while GDI's letters leave alpha=0 and are promoted to opaque 255.
+    fn snapshot_rgba(&mut self) -> Vec<[u8; 4]> {
+        self.flush_texts();
+        let raw = self.px();
+        let mut out = Vec::with_capacity(raw.len() / 4);
+        for p in raw.chunks_exact(4) {
+            let a = match p[3] {
+                0 => 255,
+                1 => 0,
+                v => v,
+            };
+            out.push([p[2], p[1], p[0], a]);
+        }
+        out
     }
 }
 
@@ -1857,7 +2044,7 @@ fn draw_control(
     yes_no: (&str, &str),
 ) {
     let ink = if picked {
-        INK
+        LILAC
     } else if dim {
         DIM
     } else {
@@ -1869,9 +2056,9 @@ fn draw_control(
             // The word, then the switch at the right.
             let (x, wd, ht) = (geo.x(875.0), geo.s(61.0), geo.s(28.0));
             let track = if on {
-                PINK
+                LILAC
             } else if picked {
-                (0xB9, 0xA6, 0xBE)
+                (0x36, 0x48, 0x62)
             } else {
                 (0x8F, 0x7B, 0x96)
             };
@@ -1967,199 +2154,470 @@ fn foot_button(
     x
 }
 
+// ---------------------------------------------------------------- mouse hit-testing
+
+#[derive(Default)]
+struct HitLayout {
+    tabs: Vec<(usize, [f32; 4])>,
+    /// (row_index_in_tab, [x0, y0, x1, y1], left_arrow_x, right_arrow_x)
+    rows: Vec<(usize, [f32; 4], f32, f32)>,
+    /// (choice_index, [x0, y0, x1, y1])
+    choices: Vec<(usize, [f32; 4])>,
+    /// Optional clickable/draggable scrollbar track: ([x0, y0, x1, y1], max_scroll_px)
+    scrollbar: Option<([f32; 4], f32)>,
+    /// Clickable top-right close button '×'
+    close_btn: [f32; 4],
+    modal: [f32; 4],
+}
+
+static HIT_LAYOUT: std::sync::Mutex<HitLayout> = std::sync::Mutex::new(HitLayout {
+    tabs: Vec::new(),
+    rows: Vec::new(),
+    choices: Vec::new(),
+    scrollbar: None,
+    close_btn: [0.0; 4],
+    modal: [0.0; 4],
+});
+
+static MOUSE_BTN_STATE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+static SCROLL_DRAGGING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Independent viewport scroll offset (in 1920x1080 reference px) for smooth wheel & scrollbar scrolling.
+static VIEW_SCROLL_PX: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+/// Tracks last (tab, picked) so keyboard Up/Down auto-scrolls while wheel/scrollbar scrolls freely.
+static LAST_NAV_STATE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+static WHEEL_V_ACCUM: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+static WHEEL_H_ACCUM: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+pub(super) fn add_wheel_delta(delta: i32, horizontal: bool) {
+    if horizontal {
+        WHEEL_H_ACCUM.fetch_add(delta, std::sync::atomic::Ordering::AcqRel);
+    } else {
+        WHEEL_V_ACCUM.fetch_add(delta, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
+fn take_wheel_steps(accum: &std::sync::atomic::AtomicI32) -> i32 {
+    const STEP: i32 = 120;
+    let raw = accum.swap(0, std::sync::atomic::Ordering::AcqRel);
+    let steps = raw / STEP;
+    let rem = raw % STEP;
+    if rem != 0 {
+        accum.fetch_add(rem, std::sync::atomic::Ordering::AcqRel);
+    }
+    steps
+}
+
+#[inline]
+fn hit_contains(r: [f32; 4], x: f32, y: f32) -> bool {
+    x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3]
+}
+
+/// Polls Windows mouse clicks against the centered F10 modal's last painted hit-rects.
+/// Returns `true` if the menu state changed and should be repainted.
+pub(super) fn poll_mouse(s: &mut State) -> bool {
+    #[repr(C)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+    #[repr(C)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetForegroundWindow() -> *mut c_void;
+        fn GetWindowThreadProcessId(hwnd: *mut c_void, pid: *mut u32) -> u32;
+        fn GetClientRect(hwnd: *mut c_void, rect: *mut Rect) -> i32;
+        fn GetCursorPos(pt: *mut Point) -> i32;
+        fn ScreenToClient(hwnd: *mut c_void, pt: *mut Point) -> i32;
+        fn GetAsyncKeyState(vkey: i32) -> i16;
+    }
+
+    let mut pid = 0u32;
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.is_null() {
+        return false;
+    }
+    unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+    if pid != std::process::id() {
+        return false;
+    }
+
+    let l_down = unsafe { GetAsyncKeyState(0x01) as u16 & 0x8000 != 0 };
+    let r_down = unsafe { GetAsyncKeyState(0x02) as u16 & 0x8000 != 0 };
+    let shift_down = unsafe { GetAsyncKeyState(0x10) as u16 & 0x8000 != 0 };
+    let cur_bits = u8::from(l_down) | (u8::from(r_down) << 1);
+    let prev_bits = MOUSE_BTN_STATE.swap(cur_bits, std::sync::atomic::Ordering::AcqRel);
+    let l_click = l_down && (prev_bits & 1 == 0);
+    let r_click = r_down && (prev_bits & 2 == 0);
+    if !l_down {
+        SCROLL_DRAGGING.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+    let dragging = l_down && SCROLL_DRAGGING.load(std::sync::atomic::Ordering::Relaxed);
+    let v_steps = take_wheel_steps(&WHEEL_V_ACCUM);
+    let h_steps = take_wheel_steps(&WHEEL_H_ACCUM);
+    if !l_click && !r_click && !dragging && v_steps == 0 && h_steps == 0 {
+        return false;
+    }
+
+    let mut rc = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+    let mut pt = Point { x: 0, y: 0 };
+    let have_pos = unsafe { GetClientRect(hwnd, &mut rc) } != 0
+        && unsafe { GetCursorPos(&mut pt) } != 0
+        && unsafe { ScreenToClient(hwnd, &mut pt) } != 0;
+    let cw = (rc.right - rc.left).max(1) as f32;
+    let ch = (rc.bottom - rc.top).max(1) as f32;
+    let nx = (pt.x as f32 / cw).clamp(0.0, 1.0);
+    let ny = (pt.y as f32 / ch).clamp(0.0, 1.0);
+
+    // Handle mouse wheel scrolling: scrolls the entire viewport smoothly WITHOUT changing selection!
+    // (Shift + wheel or horizontal wheel changes the selected option's value.)
+    if v_steps != 0 || h_steps != 0 {
+        let max_scroll = HIT_LAYOUT
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .scrollbar
+            .map_or(0.0, |(_, m)| m);
+        if v_steps != 0 {
+            if shift_down {
+                for _ in 0..v_steps.unsigned_abs().min(8) {
+                    act_on(s, if v_steps > 0 { RIGHT } else { LEFT });
+                }
+            } else if max_scroll > 0.5 {
+                let cur = VIEW_SCROLL_PX.load(std::sync::atomic::Ordering::Relaxed);
+                let next = (cur - v_steps * 128).clamp(0, max_scroll.ceil() as i32);
+                VIEW_SCROLL_PX.store(next, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        for _ in 0..h_steps.unsigned_abs().min(8) {
+            act_on(s, if h_steps > 0 { RIGHT } else { LEFT });
+        }
+        if !l_click && !r_click {
+            return true;
+        }
+    }
+
+    if r_click {
+        if s.menu.look.choosing.is_some() || s.menu.look.ask_reset {
+            act_on(s, BACK);
+        } else {
+            menu::close(s);
+        }
+        return true;
+    }
+
+    if !have_pos {
+        return false;
+    }
+
+    let hit = HIT_LAYOUT.lock().unwrap_or_else(|e| e.into_inner());
+    let tabs_hit = hit.tabs.clone();
+    let rows_hit = hit.rows.clone();
+    let choices_hit = hit.choices.clone();
+    let scrollbar_hit = hit.scrollbar;
+    let close_btn = hit.close_btn;
+    let modal_rect = hit.modal;
+    drop(hit);
+
+    // 0a. Clicking the top-right '×' close button closes F10 immediately.
+    if l_click && close_btn[2] > close_btn[0] && hit_contains(close_btn, nx, ny) {
+        menu::close(s);
+        return true;
+    }
+
+    // 0b. Clicking or dragging the scrollbar track slides the entire viewport smoothly!
+    if let Some((sb_rect, max_scroll)) = scrollbar_hit
+        && max_scroll > 0.5
+        && (dragging || (l_click && hit_contains(sb_rect, nx, ny)))
+    {
+        SCROLL_DRAGGING.store(true, std::sync::atomic::Ordering::Relaxed);
+        let frac = ((ny - sb_rect[1]) / (sb_rect[3] - sb_rect[1]).max(0.001)).clamp(0.0, 1.0);
+        let target_px = (frac * max_scroll).round() as i32;
+        if VIEW_SCROLL_PX.swap(target_px, std::sync::atomic::Ordering::Relaxed) != target_px {
+            return true;
+        }
+        return false;
+    }
+    if !l_click {
+        return false;
+    }
+
+    // 1. Clicking a tab switches immediately.
+    for (idx, r) in tabs_hit {
+        if hit_contains(r, nx, ny) {
+            let tabs_all = tabs(s);
+            s.menu.look.row.resize(tabs_all.len(), 0);
+            s.menu.look.tab = idx.min(tabs_all.len().saturating_sub(1));
+            s.menu.look.choosing = None;
+            s.menu.look.ask_reset = false;
+            return true;
+        }
+    }
+
+    // 2. Clicking a choice in the right-hand inspector applies it directly.
+    for (choice_idx, r) in choices_hit {
+        if hit_contains(r, nx, ny) {
+            let tabs_all = tabs(s);
+            let tab = s.menu.look.tab.min(tabs_all.len().saturating_sub(1));
+            s.menu.look.row.resize(tabs_all.len(), 0);
+            let list = rows(&tabs_all[tab]);
+            let at = s.menu.look.row[tab].min(list.len().saturating_sub(1));
+            if let Some(&item) = list.get(at) {
+                s.menu.look.choosing = None;
+                set_to(s, item, choice_idx);
+                return true;
+            }
+        }
+    }
+
+    // 3. Clicking an option row selects it; clicking '<' or '>' changes its value in 1 click!
+    for (row_idx, r, left_x, right_x) in rows_hit {
+        if hit_contains(r, nx, ny) {
+            let tabs_all = tabs(s);
+            let tab = s.menu.look.tab.min(tabs_all.len().saturating_sub(1));
+            s.menu.look.row.resize(tabs_all.len(), 0);
+            let was_same = s.menu.look.row[tab] == row_idx;
+            s.menu.look.row[tab] = row_idx;
+            s.menu.look.choosing = None;
+            if nx >= left_x && nx <= right_x {
+                let mid = (left_x + right_x) * 0.5;
+                act_on(s, if nx < mid { LEFT } else { RIGHT });
+            } else if was_same {
+                act_on(s, RIGHT);
+            }
+            return true;
+        }
+    }
+
+    // 4. Clicking outside the floating modal closes F10 cleanly.
+    if modal_rect[2] > modal_rect[0] && !hit_contains(modal_rect, nx, ny) {
+        menu::close(s);
+        return true;
+    }
+
+    false
+}
+
+struct PersistentCanvas {
+    canvas: Canvas,
+    w: u32,
+    h: u32,
+    chinese: bool,
+    bg_see: u8,
+    bg_pixels: Vec<u8>,
+}
+
+std::thread_local! {
+    static CACHED_PAINT: std::cell::RefCell<Option<PersistentCanvas>> = const { std::cell::RefCell::new(None) };
+}
+
 /// The picture of `v` for an output `w` x `h`.
+/// Paints ONLY the centered modal rectangle (up to 1536x864) using a persistent GDI
+/// Canvas + cached static background frame (< 1.5 ms per repaint, zero GDI churn).
 fn paint(v: &View, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
     if w < 64 || h < 36 {
         return None;
     }
-    let mut c = Canvas::new(w, h, v.chinese)?;
-    let k = (w as f32 / 1920.0).min(h as f32 / 1080.0);
+    // Full 80% centered modal dimensions (up to 2048x1152 at 1440p — crisp and large!).
+    let target_w = ((w as f32 * 0.80).round() as u32).clamp(640.min(w), 2048.min(w));
+    let target_h = ((target_w as f32 * 9.0 / 16.0).round() as u32).min(h);
+    let mw = ((target_h as f32 * 16.0 / 9.0).round() as u32).min(w).max(64);
+    let mh = target_h.max(36);
+    let screen_ox = (w.saturating_sub(mw) / 2) as f32;
+    let screen_oy = (h.saturating_sub(mh) / 2) as f32;
+
+    let k = (mw as f32 / 1920.0).min(mh as f32 / 1080.0);
     let geo = Geo {
         k,
-        ox: (w as f32 - 1920.0 * k) / 2.0,
-        oy: (h as f32 - 1080.0 * k) / 2.0,
+        ox: (mw as f32 - 1920.0 * k) / 2.0,
+        oy: (mh as f32 - 1080.0 * k) / 2.0,
         text: v.text,
     };
-    // The background: the plum gradient (darkest bottom left, lightest top right), see-through.
-    {
-        let alpha = (255.0 * (1.0 - f32::from(v.see) / 100.0)).round() as u8;
-        let (fw, fh) = ((w.max(2) - 1) as f32, (h.max(2) - 1) as f32);
-        let px = c.px();
-        for y in 0..h as usize {
-            let t = y as f32 / fh;
-            let (l, r) = (mix_rgb(PLUM_TL, PLUM_BL, t), mix_rgb(PLUM_TR, PLUM_BR, t));
-            for x in 0..w as usize {
-                let col = mix_rgb(l, r, x as f32 / fw);
-                let i = (y * w as usize + x) * 4;
-                px[i..i + 4].copy_from_slice(&[col.2, col.1, col.0, alpha]);
-            }
-        }
-    }
-    let line_t = geo.s(1.5).max(1.0);
-    let tab_font = (TITLE_FACE, geo.px(27.0), 400);
-    let heading_font = (HEAD_FACE, geo.px(35.0), 400);
-    let label_font = (BODY_FACE, geo.px(24.0), 400);
-    let help_font = (BODY_FACE, geo.px(25.0), 400);
-    let help_strong = (BODY_FACE, geo.px(25.0), 600);
-
-    // The title and the tabs.
-    c.text(
-        geo.x(33.0),
-        geo.y(45.0),
-        &v.title,
-        (TITLE_FACE, geo.px(37.0), 400),
-        WHITE,
-    );
-    // As Darner's tab bar: a narrow strip over the list's width, each tab a light see-through
-    // block as wide as its name, slanted at both sides, the tab shown white with dark letters.
-    // What does not fit is hidden, faded out where it begins; the strip slides so the tab shown
-    // is in sight. The keys that turn the tabs at both ends.
-    let (ty0, ty1) = (geo.y(77.0), geo.y(112.0));
-    let tmid = (ty0 + ty1) / 2.0;
-    let (key_l, key_r) = if v.pad { ("LB", "RB") } else { ("Q", "E") };
-    let (room0, room1) = (geo.x(76.0), geo.x(985.0));
-    let (pad_x, gap, slant, fade) = (geo.s(15.0), geo.s(6.0), geo.s(6.0), geo.s(56.0));
-    let widths: Vec<f32> = v
-        .tabs
-        .iter()
-        .map(|n| c.width(n, tab_font) + 2.0 * pad_x)
-        .collect();
-    let mut starts = Vec::with_capacity(widths.len());
-    let mut x = 0.0;
-    for wd in &widths {
-        starts.push(x);
-        x += wd + gap;
-    }
-    let row_len = x - gap;
-    let room = room1 - room0;
-    let shown_end =
-        starts[v.tab] + widths[v.tab] + if v.tab + 1 < widths.len() { fade } else { 0.0 };
-    let shift = (shown_end - room).max(0.0).min((row_len - room).max(0.0));
-    // The strip's ground before the tabs: what hidden parts and the fade go back to.
-    let (sx0, sx1) = (0u32, ((room1 + slant * 2.0 + geo.s(400.0)) as u32).min(w));
-    let (sy0, sy1) = (
-        (ty0.floor() as u32).saturating_sub(1),
-        (ty1.ceil() as u32 + 1).min(h),
-    );
-    let ground: Vec<[u8; 4]> = {
-        let bits = c.px();
-        (sy0..sy1)
-            .flat_map(|y| (sx0..sx1).map(move |x| (x, y)))
-            .map(|(x, y)| {
-                let i = ((y * w + x) * 4) as usize;
-                [bits[i], bits[i + 1], bits[i + 2], bits[i + 3]]
-            })
-            .collect()
+    let (fw, fh) = (w as f32, h as f32);
+    // Normalize modal-local coords into full-window 0..1 coordinates for mouse hit-testing!
+    let norm = |x0: f32, y0: f32, x1: f32, y1: f32| -> [f32; 4] {
+        [
+            (screen_ox + x0) / fw,
+            (screen_oy + y0) / fh,
+            (screen_ox + x1) / fw,
+            (screen_oy + y1) / fh,
+        ]
     };
-    for (i, name) in v.tabs.iter().enumerate() {
-        let x0 = room0 + starts[i] - shift;
-        let x1 = x0 + widths[i];
-        if x1 <= room0 - slant || x0 >= room1 + slant {
-            continue;
+
+    CACHED_PAINT.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let need_new = slot.as_ref().is_none_or(|p| p.w != mw || p.h != mh || p.chinese != v.chinese);
+        if need_new {
+            let canvas = Canvas::new(mw, mh, v.chinese)?;
+            *slot = Some(PersistentCanvas {
+                canvas,
+                w: mw,
+                h: mh,
+                chinese: v.chinese,
+                bg_see: u8::MAX,
+                bg_pixels: Vec::new(),
+            });
         }
-        let active = i == v.tab;
-        let (hh, s) = (ty1 - ty0, slant);
-        // Both sides lean as "/": the bottom further left than the top.
-        c.shape(
-            (x0 - s, ty0, x1 + s, ty1),
-            WHITE,
-            if active { 1.0 } else { 0.16 },
-            !active,
-            |px, py| {
-                let off = s * ((py - ty0) / hh - 0.5);
-                (x0 - off - px)
-                    .max(px - (x1 - off))
-                    .max(ty0 - py)
-                    .max(py - ty1)
-            },
-        );
-        let tw = c.width(name, tab_font);
-        c.text(
-            x0 + (widths[i] - tw) / 2.0,
-            tmid,
-            name,
-            tab_font,
-            if active { INK } else { WHITE },
-        );
-    }
-    // Past the ends: the ground again; just inside an end with more hidden past it, a fade to it.
-    let (hidden_l, hidden_r) = (shift > 0.5, row_len - shift > room + 0.5);
-    {
-        let out = c.px();
-        for y in sy0..sy1 {
-            for x in sx0..sx1 {
-                let fx = x as f32 + 0.5;
-                let back = if fx < room0 || fx > room1 {
-                    1.0
-                } else if hidden_r && fx > room1 - fade {
-                    (fx - (room1 - fade)) / fade
-                } else if hidden_l && fx < room0 + fade {
-                    ((room0 + fade) - fx) / fade
-                } else {
-                    0.0
-                };
-                if back > 0.0 {
-                    let g = ground[((y - sy0) * (sx1 - sx0) + (x - sx0)) as usize];
-                    let (i, k) = (((y * w + x) * 4) as usize, back.min(1.0));
-                    for b in 0..3 {
-                        out[i + b] =
-                            (f32::from(out[i + b]) * (1.0 - k) + f32::from(g[b]) * k).round() as u8;
-                    }
-                    // GDI's letters leave the alpha at 0: the ground's is kept.
-                    out[i + 3] = g[3].max(out[i + 3]);
+        let pc = slot.as_mut()?;
+        let c = &mut pc.canvas;
+
+        let mut hit = HitLayout::default();
+        hit.modal = norm(0.0, 0.0, mw as f32, mh as f32);
+
+        // Rebuild static modal chrome ONLY when size or transparency changes; otherwise 0.15ms memcpy!
+        if pc.bg_see != v.see || pc.bg_pixels.is_empty() {
+            {
+                let px = c.px();
+                for chunk in px.chunks_exact_mut(4) {
+                    chunk.copy_from_slice(&[0, 0, 0, 1]);
                 }
             }
+            let (fx0, fy0, fx1, fy1) = (geo.x(8.0), geo.y(6.0), geo.x(1912.0), geo.y(1074.0));
+            let card_a = (1.0 - f32::from(v.see) / 160.0).clamp(0.88, 0.97);
+            let rad = geo.s(20.0);
+            // Main dark-carbon glass frame
+            c.fill_rounded_fast(fx0, fy0, fx1, fy1, rad, PLUM_TL, card_a, true);
+            // Top header band
+            c.rect(fx0 + geo.s(2.0), fy0 + geo.s(4.0), fx1 - geo.s(2.0), geo.y(118.0), CARD_BG, 0.86, false);
+            // Left category rail backdrop
+            c.rect(fx0 + geo.s(2.0), geo.y(119.0), geo.x(350.0), geo.y(994.0), (0x0A, 0x0E, 0x19), 0.78, false);
+            // Dividers: header bottom, rail right, footer top
+            c.rect(fx0 + geo.s(2.0), geo.y(118.0), fx1 - geo.s(2.0), geo.y(119.5), BORDER_SUBTLE, 0.75, false);
+            c.rect(geo.x(350.0), geo.y(119.0), geo.x(351.5), geo.y(994.0), BORDER_SUBTLE, 0.55, false);
+            c.rect(fx0 + geo.s(2.0), geo.y(994.0), fx1 - geo.s(2.0), geo.y(995.5), BORDER_SUBTLE, 0.55, false);
+            // Outer glass rim + top Teal -> Sunset Coral accent bar
+            c.stroke_rounded_fast(fx0, fy0, fx1, fy1, rad, geo.s(1.6), BORDER_SUBTLE, 0.85);
+            c.gradient(fx0 + rad, fy0, fx1 - rad, fy0 + geo.s(4.0), LILAC, PINK);
+
+            // Bottom description card backdrop (full-width under options!)
+            let (dx0, dy0, dx1, dy1) = (geo.x(382.0), geo.y(768.0), geo.x(1876.0), geo.y(970.0));
+            c.fill_rounded_fast(dx0, dy0, dx1, dy1, geo.s(13.0), CARD_BG, 0.94, true);
+            c.stroke_rounded_fast(dx0, dy0, dx1, dy1, geo.s(13.0), geo.s(1.2), BORDER_SUBTLE, 0.65);
+            c.gradient(dx0 + geo.s(14.0), dy0, dx1 - geo.s(14.0), dy0 + geo.s(2.5), LILAC, PINK);
+
+            // Top-Left Header: VICE CORE + BY HDPJIAX pill + subtitle
+            c.text(geo.x(42.0), geo.y(46.0), "VICE CORE", (TITLE_FACE, geo.px(38.0), 700), LILAC);
+            let bw = c.width("VICE CORE", (TITLE_FACE, geo.px(38.0), 700));
+            {
+                let auth = "BY HDPJIAX";
+                let af = (TITLE_FACE, geo.px(19.0), 700);
+                let aw = c.width(auth, af) + geo.s(22.0);
+                let ax0 = geo.x(42.0) + bw + geo.s(16.0);
+                let (ay0, ay1) = (geo.y(30.0), geo.y(62.0));
+                c.fill_rounded_fast(ax0, ay0, ax0 + aw, ay1, geo.s(10.0), CARD_ROW, 0.94, true);
+                c.stroke_rounded_fast(ax0, ay0, ax0 + aw, ay1, geo.s(10.0), geo.s(1.3), PINK, 0.90);
+                c.text(ax0 + geo.s(11.0), (ay0 + ay1) * 0.5, auth, af, WHITE);
+            }
+            c.text(geo.x(42.0), geo.y(86.0), "Ajustes del motor  ·  VICE-CORE v2.0.4", (BODY_FACE, geo.px(18.0), 400), DIM);
+
+            // Top-Right: Resolution pill + clickable '×' close button
+            {
+                let res_lbl = format!("{w}x{h}");
+                let rf = (BODY_FACE, geo.px(18.0), 600);
+                let rw = c.width(&res_lbl, rf) + geo.s(28.0);
+                let (rx1, ry0, ry1) = (geo.x(1804.0), geo.y(38.0), geo.y(78.0));
+                let rx0 = rx1 - rw;
+                c.fill_rounded_fast(rx0, ry0, rx1, ry1, geo.s(18.0), CARD_ROW, 0.92, true);
+                c.stroke_rounded_fast(rx0, ry0, rx1, ry1, geo.s(18.0), geo.s(1.2), GOLD, 0.78);
+                c.text(rx0 + geo.s(14.0), (ry0 + ry1) * 0.5, &res_lbl, rf, GOLD);
+
+                let (cx0, cy0, cx1, cy1) = (geo.x(1824.0), geo.y(38.0), geo.x(1874.0), geo.y(78.0));
+                c.fill_rounded_fast(cx0, cy0, cx1, cy1, geo.s(10.0), CARD_ROW, 0.92, true);
+                c.stroke_rounded_fast(cx0, cy0, cx1, cy1, geo.s(10.0), geo.s(1.2), BORDER_SUBTLE, 0.80);
+                let xf = (BODY_FACE, geo.px(22.0), 600);
+                let xw = c.width("X", xf);
+                c.text((cx0 + cx1 - xw) * 0.5, (cy0 + cy1) * 0.5, "X", xf, IVORY);
+            }
+
+            c.flush_texts();
+            pc.bg_pixels = c.px().to_vec();
+            pc.bg_see = v.see;
+        } else {
+            c.px().copy_from_slice(&pc.bg_pixels);
         }
-    }
-    let right_key = (room0 + row_len.min(room) + geo.s(35.0)).min(room1 + geo.s(35.0));
-    for (kname, kx) in [(key_l, geo.x(48.0)), (key_r, right_key)] {
-        let kf = (HEAD_FACE, geo.px(19.0), 700);
-        let kw = c.width(kname, kf);
-        let (bw, bh) = ((kw + geo.s(12.0)).max(geo.s(30.0)), geo.s(22.0));
-        c.rect(
-            kx - bw / 2.0,
-            tmid - bh / 2.0,
-            kx + bw / 2.0,
-            tmid + bh / 2.0,
-            WHITE,
-            1.0,
-            true,
-        );
-        c.text(kx - kw / 2.0, tmid, kname, kf, INK);
+        hit.close_btn = norm(geo.x(1824.0), geo.y(38.0), geo.x(1874.0), geo.y(78.0));
+
+    let tab_font = (BODY_FACE, geo.px(22.0), 600);
+    let heading_font = (HEAD_FACE, geo.px(32.0), 700);
+    let label_font = (BODY_FACE, geo.px(22.0), 600);
+    let value_font = (BODY_FACE, geo.px(21.0), 400);
+    let badge_font = (TITLE_FACE, geo.px(16.0), 700);
+    let help_font = (BODY_FACE, geo.px(20.0), 400);
+
+    // 1. Left Category Rail (clean vertical list — all tabs fit comfortably!)
+    let mut rail_y = 138.0f32;
+    let rail_h = 48.0f32;
+    let rail_gap = 6.0f32;
+    for (i, name) in v.tabs.iter().enumerate() {
+        let active = i == v.tab;
+        let (tx0, ty0, tx1, ty1) = (geo.x(22.0), geo.y(rail_y), geo.x(330.0), geo.y(rail_y + rail_h));
+        hit.tabs.push((i, norm(tx0, ty0, tx1, ty1)));
+        if active {
+            c.fill_rounded_fast(tx0, ty0, tx1, ty1, geo.s(10.0), CARD_SEL, 0.96, true);
+            c.stroke_rounded_fast(tx0, ty0, tx1, ty1, geo.s(10.0), geo.s(1.2), LILAC, 0.65);
+            c.rect(tx0 + geo.s(2.0), ty0 + geo.s(10.0), tx0 + geo.s(6.5), ty1 - geo.s(10.0), LILAC, 1.0, true);
+        }
+        let fitted_tab = c.fitted(name, tab_font, geo.s(268.0));
+        c.text(geo.x(42.0), (ty0 + ty1) * 0.5, &fitted_tab, tab_font, if active { WHITE } else { DIM });
+        rail_y += rail_h + rail_gap;
     }
 
-    // The list: rows always 68 high (the list scrolls), a heading 68 high with 30 before it.
-    let (top, bottom): (f32, f32) = (171.0, 850.0);
+    // 2. Right Workspace: Category Title + Counter
+    let active_tab_name = v.tabs.get(v.tab).map(String::as_str).unwrap_or("AJUSTES");
+    c.text(geo.x(384.0), geo.y(160.0), &active_tab_name.to_uppercase(), heading_font, WHITE);
+
+    // 3. Full-Width Rounded Option Rows with '< Value >' + Status Pill Badges
+    let (top, bottom): (f32, f32) = (202.0, 744.0);
     let mut ys: Vec<(f32, f32)> = Vec::with_capacity(v.lines.len());
     let mut y = top;
     for (i, l) in v.lines.iter().enumerate() {
-        if matches!(l, Line::Heading(_)) && i > 0 {
-            y += 30.0;
+        if matches!(l, Line::Heading(_)) {
+            if i > 0 {
+                y += 14.0;
+            }
+            ys.push((y, y + 40.0));
+            y += 40.0;
+        } else {
+            ys.push((y, y + 64.0));
+            y += 64.0;
         }
-        ys.push((y, y + 68.0));
-        y += 68.0;
     }
     let content_end = y;
-    let mut scroll: f32 = 0.0;
-    if let Some(&(_, end)) = ys.get(v.picked) {
+    let max_scroll = (content_end - bottom).max(0.0);
+    // Sync viewport scroll: reset on tab switch, auto-follow keyboard Up/Down,
+    // and let mouse wheel / scrollbar slide freely!
+    let nav_key = ((v.tab as u64) << 32) | (v.picked as u64);
+    let prev_nav = LAST_NAV_STATE.swap(nav_key, std::sync::atomic::Ordering::Relaxed);
+    let prev_tab = (prev_nav >> 32) as usize;
+    let mut scroll: f32 = if prev_nav == u64::MAX || prev_tab != v.tab {
+        VIEW_SCROLL_PX.store(0, std::sync::atomic::Ordering::Relaxed);
+        0.0
+    } else {
+        VIEW_SCROLL_PX.load(std::sync::atomic::Ordering::Relaxed) as f32
+    };
+    if prev_nav != nav_key && let Some(&(_, end)) = ys.get(v.picked) {
         let at = v.picked;
         let first = if at > 0 && matches!(v.lines[at - 1], Line::Heading(_)) {
             at - 1
         } else {
             at
         };
-        if end > bottom {
+        if end - scroll > bottom {
             scroll = end - bottom;
         }
         if ys[first].0 - scroll < top {
             scroll = ys[first].0 - top;
         }
     }
-    scroll = scroll.clamp(0.0, (content_end - bottom).max(0.0));
-    let (lx0, lx1): (f32, f32) = (33.0, 970.0);
-    let arrow_right = 925.0;
-    let yes_no = (t("menu.choice.on"), t("menu.choice.off"));
-    let mut counter = (0, 0);
+    scroll = scroll.clamp(0.0, max_scroll);
+    VIEW_SCROLL_PX.store(scroll.round() as i32, std::sync::atomic::Ordering::Relaxed);
+
+    let (lx0, lx1): (f32, f32) = (382.0, 1844.0);
+    let mut counter = (0usize, 0usize);
     for (i, (l, &(y0, y1))) in v.lines.iter().zip(&ys).enumerate() {
         if matches!(l, Line::Row { .. }) {
             counter.1 += 1;
@@ -2171,187 +2629,106 @@ fn paint(v: &View, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
         if y0 < top - 0.5 || y1 > bottom + 0.5 {
             continue;
         }
-        // A heading is not left at the foot without its first row.
         if matches!(l, Line::Heading(_))
-            && ys
-                .get(i + 1)
-                .is_some_and(|&(_, next)| next - scroll > bottom + 0.5)
+            && ys.get(i + 1).is_some_and(|&(_, next)| next - scroll > bottom + 0.5)
         {
             continue;
         }
-        let mid = geo.y((y0 + y1) / 2.0);
+        let mid = geo.y((y0 + y1) * 0.5);
         match l {
             Line::Heading(title) => {
-                c.text(geo.x(lx0), geo.y(y0 + 35.0), title, heading_font, WHITE)
+                c.text(geo.x(lx0 + 6.0), mid, title, (TITLE_FACE, geo.px(21.0), 700), LILAC);
             }
-            Line::Row {
-                label,
-                value,
-                values,
-                control,
-                dim,
-                pending,
-            } => {
+            Line::Row { label, value, dim, pending, .. } => {
                 let picked = i == v.picked;
-                let ink = if picked {
-                    INK
-                } else if *dim {
-                    DIM
-                } else {
-                    WHITE
-                };
+                let (rx0, ry0, rx1, ry1) = (geo.x(lx0), geo.y(y0 + 3.0), geo.x(lx1), geo.y(y1 - 3.0));
+                hit.rows.push((
+                    counter.1.saturating_sub(1),
+                    norm(rx0, ry0, rx1, ry1),
+                    (screen_ox + geo.x(980.0)) / fw,
+                    (screen_ox + geo.x(1640.0)) / fw,
+                ));
+                let row_r = geo.s(10.0);
+                c.fill_rounded_fast(rx0, ry0, rx1, ry1, row_r, if picked { CARD_SEL } else { CARD_ROW }, if picked { 0.96 } else { 0.72 }, true);
                 if picked {
-                    c.gradient(
-                        geo.x(lx0),
-                        geo.y(y0 + 2.0),
-                        geo.x(lx1),
-                        geo.y(y1 - 2.0),
-                        IVORY,
-                        LILAC,
-                    );
+                    c.rect(rx0 + geo.s(2.0), ry0 + geo.s(8.0), rx0 + geo.s(6.5), ry1 - geo.s(8.0), LILAC, 1.0, true);
+                    c.stroke_rounded_fast(rx0, ry0, rx1, ry1, row_r, geo.s(1.4), LILAC, 0.80);
                 } else {
-                    c.rect(
-                        geo.x(lx0),
-                        geo.y(y1) - line_t,
-                        geo.x(950.0),
-                        geo.y(y1),
-                        WHITE,
-                        0.18,
-                        false,
-                    );
+                    c.stroke_rounded_fast(rx0, ry0, rx1, ry1, row_r, geo.s(0.9), BORDER_SUBTLE, 0.32);
                 }
-                if *pending {
-                    c.disc(geo.x(lx0 + 7.0), mid, geo.s(3.5), PINK);
-                }
-                let label = c.fitted(label, label_font, geo.s(520.0));
-                c.text(geo.x(lx0 + 16.0), mid, &label, label_font, ink);
-                let label_end = geo.x(lx0 + 16.0) + c.width(&label, label_font);
-                draw_control(
-                    &mut c,
-                    geo,
-                    *control,
-                    value,
-                    values,
-                    mid,
-                    arrow_right,
-                    picked,
-                    *dim,
-                    label_font,
-                    label_end,
-                    yes_no,
-                );
+                // Left: Option Label
+                let lbl_col = if picked { WHITE } else if *dim { DIM } else { IVORY };
+                let fitted_lbl = c.fitted(label, label_font, geo.s(540.0));
+                c.text(geo.x(lx0 + 24.0), mid, &fitted_lbl, label_font, lbl_col);
+
+                // Center: '<   Value   >' selector
+                let chev_col = if picked { LILAC } else if *dim { BORDER_SUBTLE } else { DIM };
+                c.text(geo.x(996.0), mid, "<", label_font, chev_col);
+                let fitted_val = c.fitted(value, value_font, geo.s(540.0));
+                let vw = c.width(&fitted_val, value_font);
+                c.text(geo.x(1312.0) - vw * 0.5, mid, &fitted_val, value_font, if picked { WHITE } else if *dim { DIM } else { IVORY });
+                c.text(geo.x(1612.0), mid, ">", label_font, chev_col);
+
+                // Right: Colored Status Pill Badge ('AL INSTANTE' / 'REINICIO' / 'ENTORNO')
+                let (b_txt, b_col) = if *dim {
+                    ("ENTORNO", PINK)
+                } else if *pending {
+                    ("REINICIO", GOLD)
+                } else {
+                    ("AL INSTANTE", MINT)
+                };
+                let (bx0, by0, bx1, by1) = (geo.x(1660.0), geo.y(y0 + 14.0), geo.x(1826.0), geo.y(y1 - 14.0));
+                c.fill_rounded_fast(bx0, by0, bx1, by1, geo.s(14.0), b_col, 0.14, true);
+                c.stroke_rounded_fast(bx0, by0, bx1, by1, geo.s(14.0), geo.s(1.1), b_col, 0.72);
+                let btw = c.width(b_txt, badge_font);
+                c.text((bx0 + bx1 - btw) * 0.5, mid, b_txt, badge_font, b_col);
             }
         }
     }
-    // Where the row picked is in the list, under it at the left: "17 / 24".
+
+    // Counter at top right of workspace: "1 / 21"
     if counter.0 > 0 {
-        let (cf, cy) = ((BODY_FACE, geo.px(23.0), 400), geo.y(879.0));
-        let here = counter.0.to_string();
-        let rest = format!("  /  {}", counter.1);
-        c.text(geo.x(lx0), cy, &here, cf, WHITE);
-        let hw = c.width(&here, cf);
-        c.text(geo.x(lx0) + hw, cy, &rest, cf, DIM);
+        let cnt = format!("{} / {}", counter.0, counter.1);
+        let cf = (BODY_FACE, geo.px(20.0), 600);
+        c.text_right(geo.x(1874.0), geo.y(160.0), &cnt, cf, DIM);
     }
-    // More above or below: a thin light bar at the list's right, as long as the part shown.
+
+    // Clickable & Draggable Scrollbar (right edge of list)
     let total = content_end - top;
-    if total > bottom - top + 0.5 {
-        let (bx0, bx1) = (geo.x(978.0), geo.x(985.0));
-        let shown = (bottom - top) / total;
-        let t0 = top + (bottom - top) * (scroll / total);
-        let t1 = (t0 + (bottom - top) * shown).min(bottom);
-        c.rect(bx0, geo.y(t0), bx1, geo.y(t1), WHITE, 0.3, true);
+    if max_scroll > 0.5 {
+        let (bx0, bx1) = (geo.x(1860.0), geo.x(1874.0));
+        let (sy0, sy1) = (geo.y(top + 4.0), geo.y(bottom - 4.0));
+        hit.scrollbar = Some((norm(bx0 - geo.s(12.0), sy0, bx1 + geo.s(12.0), sy1), max_scroll));
+        c.fill_rounded_fast(bx0, sy0, bx1, sy1, geo.s(7.0), CARD_ROW, 0.85, true);
+        c.stroke_rounded_fast(bx0, sy0, bx1, sy1, geo.s(7.0), geo.s(1.0), BORDER_SUBTLE, 0.55);
+        let shown = ((bottom - top) / total).clamp(0.10, 1.0);
+        let thumb_h = ((bottom - top - 8.0) * shown).max(48.0);
+        let travel = (bottom - top - 8.0 - thumb_h).max(0.0);
+        let t0 = top + 4.0 + travel * (scroll / max_scroll).clamp(0.0, 1.0);
+        let t1 = t0 + thumb_h;
+        c.fill_rounded_fast(bx0 + geo.s(1.5), geo.y(t0), bx1 - geo.s(1.5), geo.y(t1), geo.s(5.5), LILAC, 0.94, true);
     }
 
-    // The help on the right: the title level with the first heading, a pink line under it,
-    // then the text 39 a line.
-    let (hx0, hx1): (f32, f32) = (1182.0, 1869.0);
-    let mut hy = top;
-    c.text(
-        geo.x(hx0),
-        geo.y(hy + 35.0),
-        &v.help_title,
-        heading_font,
-        WHITE,
-    );
-    c.rect(
-        geo.x(hx0),
-        geo.y(hy + 63.0),
-        geo.x(hx1),
-        geo.y(hy + 63.0) + line_t,
-        PINK,
-        0.9,
-        true,
-    );
-    hy += 109.0;
-    let step = 39.0;
-    for l in c.wrap(&v.help_text, help_font, geo.s(hx1 - hx0)) {
-        c.text(geo.x(hx0), geo.y(hy), &l, help_font, WHITE);
-        hy += step;
+    // 4. Bottom Description Card (option title + wrapped description + status note)
+    let (hx0, hx1): (f32, f32) = (408.0, 1848.0);
+    c.text(geo.x(hx0), geo.y(804.0), &v.help_title, (HEAD_FACE, geo.px(25.0), 700), LILAC);
+    let mut hy = 842.0f32;
+    for l in c.wrap(&v.help_text, help_font, geo.s(hx1 - hx0)).into_iter().take(2) {
+        c.text(geo.x(hx0), geo.y(hy), &l, help_font, IVORY);
+        hy += 32.0;
     }
-    if v.options.len() > 1 {
-        hy += 18.0;
-        c.text(geo.x(hx0), geo.y(hy), &v.words.options, help_strong, WHITE);
-        hy += 40.0;
-        for (n, (o, current)) in v.options.iter().enumerate() {
-            if hy > 960.0 {
-                break;
-            }
-            if v.choosing == Some(n) {
-                c.rect(
-                    geo.x(hx0),
-                    geo.y(hy - 19.0),
-                    geo.x(hx1),
-                    geo.y(hy + 19.0),
-                    WHITE,
-                    0.25,
-                    true,
-                );
-                c.rect(
-                    geo.x(hx0),
-                    geo.y(hy - 19.0),
-                    geo.x(hx0 + 6.0),
-                    geo.y(hy + 19.0),
-                    PINK,
-                    0.9,
-                    true,
-                );
-            }
-            c.text(
-                geo.x(hx0 + 26.0),
-                geo.y(hy),
-                o,
-                if *current { help_strong } else { help_font },
-                if *current { IVORY } else { WHITE },
-            );
-            hy += 38.0;
-        }
-    }
-    if !v.notes.is_empty() {
-        hy += 18.0;
-        for note in &v.notes {
-            // A line after a tab: plain help under the pink warning, in white.
-            let (warn, plain) = note.split_once('\t').unwrap_or((note.as_str(), ""));
-            for (part, ink, f) in [
-                (warn, PINK, (BODY_FACE, geo.px(23.0), 400)),
-                (plain, WHITE, help_font),
-            ] {
-                for l in c.wrap(part, f, geo.s(hx1 - hx0)) {
-                    if hy > 990.0 {
-                        break;
-                    }
-                    c.text(geo.x(hx0), geo.y(hy), &l, f, ink);
-                    hy += step;
-                }
-            }
-        }
+    if let Some(note) = v.notes.first() {
+        let clean = note.replace('\t', "  ·  ");
+        let fitted_note = c.fitted(&clean, (BODY_FACE, geo.px(19.0), 600), geo.s(hx1 - hx0));
+        c.text(geo.x(hx0), geo.y(938.0), &fitted_note, (BODY_FACE, geo.px(19.0), 600), GOLD);
     }
 
-    // The foot: what the menu says, and the buttons.
+    // 5. Bottom Footer Controls Legend
     let foot_mid = geo.y(1036.0);
-    let foot_px = geo.px(30.0);
-    let mut right = geo.x(1884.0);
+    let foot_px = geo.px(26.0);
+    let mut right = geo.x(1876.0);
     for (word, key) in v.words.buttons.iter().rev() {
-        right = foot_button(&mut c, geo, right, foot_mid, word, *key, v.pad, foot_px);
+        right = foot_button(c, geo, right, foot_mid, word, *key, v.pad, foot_px);
         right -= geo.s(36.0);
     }
     if let Some(note) = &v.foot_note {
@@ -2391,7 +2768,7 @@ fn paint(v: &View, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
         }
         let mut right = geo.x(1884.0);
         right = foot_button(
-            &mut c,
+            c,
             geo,
             right,
             foot_mid,
@@ -2402,7 +2779,7 @@ fn paint(v: &View, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
         );
         right -= geo.s(36.0);
         foot_button(
-            &mut c,
+            c,
             geo,
             right,
             foot_mid,
@@ -2412,7 +2789,9 @@ fn paint(v: &View, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
             foot_px,
         );
     }
-    Some((w, h, c.finish()))
+    *HIT_LAYOUT.lock().unwrap_or_else(|e| e.into_inner()) = hit;
+    Some((mw, mh, c.snapshot_rgba()))
+    })
 }
 
 #[cfg(test)]

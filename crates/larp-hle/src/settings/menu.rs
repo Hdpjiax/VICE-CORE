@@ -40,8 +40,8 @@ pub fn from_pad(pad: bool) {
 
 const DIRECTIONS: u32 = UP | DOWN | LEFT | RIGHT;
 /// A direction held repeats after this, then this often.
-const REPEAT_AFTER: Duration = Duration::from_millis(350);
-const REPEAT_EVERY: Duration = Duration::from_millis(90);
+const REPEAT_AFTER: Duration = Duration::from_millis(220);
+const REPEAT_EVERY: Duration = Duration::from_millis(45);
 /// Upper bound on post-close / post-rebind input swallowing: long enough for
 /// a slow controller close chord (e.g. holding View+Menu for ~1 s so View does
 /// not leak into the title and open the map), yet short enough that a genuinely
@@ -215,9 +215,10 @@ pub(super) fn set_value(s: &mut State, key: &str, to: Option<&str>) {
     }
 }
 
-/// Whether the classic panel is shown: it is unless the menu file asks for the new look.
+/// Whether the classic panel is shown: modern VICE-CORE painted UI is the default
+/// unless the user explicitly chooses `style = classic`.
 pub(super) fn classic(s: &State) -> bool {
-    value(s, "style").as_deref() != Some("new")
+    value(s, "style").as_deref() == Some("classic")
 }
 
 /// The console chosen for the next start (true: Series S).
@@ -573,6 +574,10 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
     }
     if act != 0 {
         act_on(s, act);
+        if s.menu.open {
+            show(s);
+        }
+    } else if s.menu.open && !classic(s) && s.menu.review.is_none() && super::look::poll_mouse(s) {
         if s.menu.open {
             show(s);
         }
@@ -939,7 +944,12 @@ pub(super) fn change(s: &mut State, o: usize, to: Pick) {
     let when = match opt.when(s.live) {
         w @ (When::Now | When::Reset) if !def.target.in_block() => {
             opt.running = to;
-            super::ours(def.target, to.map(|i| def.choices[i].value));
+            let val = to.map(|i| def.choices[i].value);
+            if def.key == "prop_lod_scale" {
+                super::prop_lod_want(val);
+            } else {
+                super::ours(def.target, val);
+            }
             if w == When::Now {
                 "at once, by the layer"
             } else {

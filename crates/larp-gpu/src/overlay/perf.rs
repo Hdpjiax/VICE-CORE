@@ -319,9 +319,10 @@ mod sampler {
         if s.presents.len() > PRESENT_SAMPLES {
             s.presents.pop_front();
         }
-        let panel = s.panel().fit(s.columns);
-        s.columns = panel.columns;
-        super::super::show_in_corner(panel);
+        let snap = s.medium_snapshot();
+        super::super::show_painted_in_corner(std::sync::Arc::new(move |_w, h| {
+            Some(super::super::painted::medium::paint(&snap, h))
+        }));
     }
 
     fn span(column: u16, text: impl Into<String>, tone: Tone) -> Span {
@@ -442,6 +443,84 @@ mod sampler {
     }
 
     impl Sampler {
+        fn medium_snapshot(&self) -> super::super::painted::medium::MediumSnapshot {
+            let (mut n, mut sum) = (0u32, 0.0f32);
+            for &ms in self.times.iter().rev() {
+                if sum >= RATE_OVER_MS {
+                    break;
+                }
+                (n, sum) = (n + 1, sum + ms);
+            }
+            let (each, _, _, streamline) = super::generation();
+            let fg_fps = if streamline {
+                (each > 1 && n > 0).then(|| f64::from(n) * 1000.0 / f64::from(sum) * f64::from(each))
+            } else {
+                match (self.presents.front(), self.presents.back()) {
+                    (Some(&(t0, c0)), Some(&(t1, c1))) if each > 0 && t1 > t0 => {
+                        Some((c1 - c0) as f64 / t1.duration_since(t0).as_secs_f64())
+                    }
+                    _ => None,
+                }
+            };
+            let fps = (n > 0 && sum > 0.0).then(|| n as f32 * 1000.0 / sum);
+            let frame_ms = (n > 0).then(|| sum / n as f32);
+            let lows = super::frame_lows(self.minute.iter().copied());
+            let (low1_ms, low01_ms, longest_ms) = match lows {
+                Some([a, b, c]) => (Some(a), Some(b), Some(c)),
+                None => (None, None, None),
+            };
+            let [busy, copied] = [&BUSY, &COPIED].map(|v| f32::from_bits(v.load(Ordering::Relaxed)));
+            let gpu_busy = (!busy.is_nan()).then_some(busy);
+            let gpu_copied_mb = (!copied.is_nan()).then_some(copied);
+            let proc_ram_gb = gb(crate::host::private_bytes());
+            let (sys_ram_used_gb, sys_ram_total_gb) = super::super::painted::medium::system_ram_gb();
+            let (vram_used_gb, vram_budget_gb, shared_vram, pools) =
+                if let Some(g) = crate::host::host().and_then(|h| h.video_memory_groups()) {
+                    let a = crate::hostmem::now();
+                    let mut p: Vec<(String, u64, [u8; 3])> = a
+                        .largest(Place::Card)
+                        .into_iter()
+                        .map(|(pool, bytes)| (pool.name().to_owned(), bytes, colour(pool)))
+                        .collect();
+                    if a.free[Place::Card as usize] > 0 {
+                        p.push((larp_core::i18n::text("perf.heaps_free").to_owned(), a.free[Place::Card as usize], FREE));
+                    }
+                    let named = a.total(Place::Card);
+                    let unnamed = g[0][1].saturating_sub(named);
+                    if unnamed > 0 {
+                        p.push((larp_core::i18n::text("perf.unnamed_vram").to_owned(), unnamed, UNNAMED));
+                    }
+                    p.sort_by(|a, b| b.1.cmp(&a.1));
+                    let sh = (g[1][1] >= 1 << 29).then(|| (gb(g[1][1]), gb(g[1][0])));
+                    (Some(gb(g[0][1])), Some(gb(g[0][0])), sh, p)
+                } else {
+                    (None, None, None, Vec::new())
+                };
+            let [made, loaded, making, waiting] = crate::pipeline::host_counts();
+            let compiling = (waiting > 0).then(|| (making, waiting.saturating_sub(making)));
+            super::super::painted::medium::MediumSnapshot {
+                fps,
+                fg_fps,
+                frame_ms,
+                times: self.times.iter().copied().collect(),
+                low1_ms,
+                low01_ms,
+                longest_ms,
+                gpu_busy,
+                gpu_copied_mb,
+                proc_ram_gb,
+                sys_ram_used_gb,
+                sys_ram_total_gb,
+                vram_used_gb,
+                vram_budget_gb,
+                shared_vram,
+                pools,
+                pipelines: made + loaded,
+                compiling,
+            }
+        }
+
+        #[allow(dead_code)]
         fn panel(&self) -> Panel {
             // The title's frames: the last second's rate, large, and its
             // frame time; after the rate, in brackets, what the swap chain
@@ -495,7 +574,13 @@ mod sampler {
                 .times
                 .iter()
                 .map(|&ms| {
-                    let tone = if ms > 1.5 * median { Tone::Fixed } else { Tone::Value };
+                    let tone = if ms > 50.0 || ms > 2.0 * median {
+                        Tone::Later
+                    } else if ms > 36.5 || ms > 1.35 * median {
+                        Tone::Fixed
+                    } else {
+                        Tone::Value
+                    };
                     ((ms / top * 255.0).clamp(0.0, 255.0) as u8, tone)
                 })
                 .collect();
