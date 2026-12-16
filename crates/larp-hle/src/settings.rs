@@ -25,6 +25,11 @@ mod menu;
 pub mod recommend;
 mod share;
 
+/// Records a Windows mouse wheel delta (`WM_MOUSEWHEEL` / `WM_MOUSEHWHEEL`) while F10 is open.
+pub(crate) fn add_wheel_delta(delta: i32, horizontal: bool) {
+    look::add_wheel_delta(delta, horizontal);
+}
+
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering};
@@ -201,6 +206,9 @@ static LIVE: AtomicBool = AtomicBool::new(false);
 /// subsystem init 0.0, and its per-frame consumer divides by it, so
 /// [`lod_scale_once`] puts the asked value back.
 static LOD_WANT: AtomicU32 = AtomicU32::new(0);
+/// Secondary prop/ped/vehicle LOD scale vector (`0x0A15E204..0x0A15E20C`, discovered via Ghidra 12.2).
+static PROP_LOD_WANT: AtomicU32 = AtomicU32::new(0);
+static PROP_LOD_SAID: AtomicU8 = AtomicU8::new(0);
 /// Where the title keeps that scale in the image (the table's global; `0`
 /// until `apps/larp` `hooks.rs` `lod_scale` installed it).
 static LOD_SCALE_AT: AtomicUsize = AtomicUsize::new(0);
@@ -386,6 +394,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
                     .map(|c| c.value)
             }
         }
+        Target::PropLodScale => text.trim().parse::<f64>().ok().map(|v| v.clamp(0.25, 2.0)),
     };
     match value {
         Some(v) => Some((text.trim().to_owned(), v)),
@@ -420,6 +429,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::TrafficDensity => crate::population::set_traffic(value.map(|v| v as f32)),
         Target::FrameGenerator => larp_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
         Target::TextureDetail => larp_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
+        Target::PropLodScale => prop_lod_want(value),
         Target::NvapiCvv => larp_gpu::nvapi::ask(value.is_some_and(|v| v >= 0.5)),
         Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
         Target::Language => {
@@ -483,6 +493,7 @@ fn ours_status(target: Target) -> String {
         Target::NvapiCvv => larp_gpu::nvapi::status(),
         Target::Language
         | Target::FirstPerson
+        | Target::PropLodScale
         | Target::Field { .. }
         | Target::OutputSize { .. } => String::new(),
     }
@@ -892,6 +903,10 @@ fn lod_want(want: Option<f64>) {
     LOD_WANT.store(want.map_or(0, |v| (v as f32).to_bits()), Ordering::Relaxed);
 }
 
+pub(super) fn prop_lod_want(want: Option<f64>) {
+    PROP_LOD_WANT.store(want.map_or(0, |v| (v as f32).to_bits()), Ordering::Relaxed);
+}
+
 /// One look at the title's world LOD scale and its correction: the value
 /// found before the write, when it wrote. Nothing is touched while nothing
 /// is asked for, and an equal value is not written again.
@@ -932,16 +947,31 @@ fn lod_say(said: &AtomicU8) -> bool {
 /// the next frame; from a thread's loop when that condition is not watched
 /// (no hook of it in this build).
 pub fn lod_scale_once() {
+    let at = LOD_SCALE_AT.load(Ordering::Relaxed);
     let want = LOD_WANT.load(Ordering::Relaxed);
-    let Some(was) = lod_hold(want, LOD_SCALE_AT.load(Ordering::Relaxed)) else {
-        return;
-    };
-    if lod_say(&LOD_SAID) {
+    if let Some(was) = lod_hold(want, at)
+        && lod_say(&LOD_SAID)
+    {
         tracing::info!(
             "settings: object detail distance put back to {} (the title's LOD start-up stored {})",
             f32::from_bits(want),
             f32::from_bits(was)
         );
+    }
+    let prop_want = PROP_LOD_WANT.load(Ordering::Relaxed);
+    if prop_want != 0 && at != 0 {
+        let mut changed = false;
+        for off in [4usize, 8, 12] {
+            if lod_hold(prop_want, at + off).is_some() {
+                changed = true;
+            }
+        }
+        if changed && lod_say(&PROP_LOD_SAID) {
+            tracing::info!(
+                "settings: prop/secondary LOD vector (0x0A15E204..0x0A15E20C) set to {}",
+                f32::from_bits(prop_want)
+            );
+        }
     }
 }
 
@@ -1092,6 +1122,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
+            | Target::PropLodScale
             | Target::NvapiCvv
             | Target::FirstPerson
             | Target::Language => None,
@@ -1144,6 +1175,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
+            | Target::PropLodScale
             | Target::NvapiCvv
             | Target::FirstPerson
             | Target::Language => {}
@@ -1165,8 +1197,11 @@ pub unsafe fn applying(block: *mut u8) {
     s.applied = true;
     let mut ours = Vec::new();
     for o in &mut s.opts {
-        if o.def.key == "lod_scale" {
+        if o.def.key == "lod_scale" || o.def.key == "object_detail_distance" {
             lod_want(o.written());
+        } else if o.def.key == "prop_lod_scale" {
+            let bits = o.written().map(|v| (v as f32).to_bits()).unwrap_or(0);
+            PROP_LOD_WANT.store(bits, Ordering::Relaxed);
         }
         // SAFETY: the caller's block.
         let Some(was) = (unsafe { get(block, o.def.target) }) else {

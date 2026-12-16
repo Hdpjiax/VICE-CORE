@@ -53,6 +53,8 @@ pub enum Target {
     /// The levels below the title's choice every streamed texture is asked
     /// for (`larp_gpu::cardmem` `ask_texture_drop`): 0 to 2.
     TextureDetail,
+    /// Secondary prop/ped/vehicle LOD scale vector (`0x0A15E204..0x0A15E20C`, Ghidra 12.2).
+    PropLodScale,
     /// Opt-in NVAPI CPU-Visible VRAM (CVV) for NVIDIA GPUs with Resizable BAR /
     /// expanded BAR1 (> 256 MiB) when D3D12 `GPU_UPLOAD` is unavailable: 0 off, 1 on.
     NvapiCvv,
@@ -94,6 +96,7 @@ impl Target {
             Target::Language => Some("auto"),
             Target::FirstPerson => Some("off"),
             Target::CrowdDensity | Target::TrafficDensity => Some("100%"),
+            Target::PropLodScale => Some("1.0"),
         }
     }
 
@@ -117,7 +120,8 @@ impl Target {
             | Target::FirstPerson
             | Target::Language
             | Target::CrowdDensity
-            | Target::TrafficDensity => false,
+            | Target::TrafficDensity
+            | Target::PropLodScale => false,
         }
     }
 }
@@ -681,6 +685,7 @@ pub const SETTINGS: &[Setting] = &[
     untested("vehicle_texture_limit", "Vehicle texture limit", "Highest texture quality of vehicles.", 0x5d8, Kind::I32, QUALITY, When::Now),
     untested("vehicle_hd_count", "High-detail vehicles", "Vehicles in high detail at once.", 0x5dc, Kind::I32, &[c("0", 0.0), c("1", 1.0), c("2", 2.0), c("3", 3.0), c("4", 4.0), c("6", 6.0), c("8", 8.0)], When::Now),
     untested("volumetrics_lighting_quality", "Volumetric lighting quality", "Quality of the lighting of volumetric effects.", 0x5e0, Kind::I32, QUALITY, When::Reset),
+    untested("volumetrics_shadow_quality", "Volumetric shadow quality", "Quality of volumetric shadows (RAGE offset 0x5e4, discovered via Ghidra 12.2).", 0x5e4, Kind::I32, QUALITY, When::Now),
     untested("volumetrics_raymarch_resolution_unclamped", "Volumetric full resolution", "Ray marching of volumetric effects at an unclamped resolution.", 0x5e8, Kind::Bool, SWITCH, When::Reset),
     untested("water_lighting_quality", "Water lighting quality", "Quality of the lighting of water.", 0x5ec, Kind::I32, QUALITY, When::Reset),
     untested("water_reflection_res_x", "Water reflection width", "Width of the water reflection.", 0x5f0, Kind::I32, &[c("256", 256.0), c("512", 512.0), c("1024", 1024.0), c("2048", 2048.0)], When::Now),
@@ -690,7 +695,18 @@ pub const SETTINGS: &[Setting] = &[
     untested("water_surface_wave_sim_quality", "Water wave simulation", "Quality of the water surface wave simulation.", 0x608, Kind::I32, QUALITY, When::Now),
     untested("water_tessellation_quality", "Water tessellation", "Tessellation of water.", 0x60c, Kind::I32, QUALITY, When::Now),
     untested("weapon_texture_limit", "Weapon texture limit", "Highest texture quality of weapons.", 0x610, Kind::I32, QUALITY, When::Now),
-    untested("world_height_shadow_quality", "Height-map shadow quality", "Quality of the world height-map shadows.", 0x614, Kind::F32, &[c("0", 0.0), c("1", 1.0), c("2", 2.0), c("3", 3.0)], When::Now),
+    untested("world_height_shadow_quality", "Height-map shadow quality", "Quality of the world height-map shadows (clamped 0.0..1.0 in RAGE FUN_145ad09f0).", 0x614, Kind::F32, &[c("0", 0.0), c("0.25", 0.25), c("0.5", 0.5), c("0.75", 0.75), c("1", 1.0)], When::Now),
+    untested("hair_detail_quality", "Hair detail tier", "RAGE hair/strand shading tier (offset 0x4b0 -> FUN_1459d8fc0, discovered via Ghidra 12.2).", 0x4b0, Kind::I32, QUALITY, When::Now),
+    Setting {
+        key: "prop_lod_scale",
+        page: Page::Picture,
+        label: "Prop & secondary LOD scale",
+        about: "Distance scale of props, peds and vehicles (RAGE globals 0x0A15E204..0x0A15E20C, discovered via Ghidra 12.2). Lowering trims distant geometry & BVH cost in downtown.",
+        target: Target::PropLodScale,
+        choices: &[c("0.40", 0.40), c("0.55", 0.55), c("0.70", 0.70), c("0.85", 0.85), c("1.0", 1.0), c("1.25", 1.25)],
+        when: When::Now,
+        env: None,
+    },
     untested("map_msaa", "Map multisampling", "Multisampling of the map.", 0x618, Kind::Bool, SWITCH, When::Now),
     untested("vrs_enabled", "Variable-rate shading", "Variable-rate shading.", 0x619, Kind::Bool, SWITCH, When::Now),
     untested("timecycle_quality", "Time-of-day quality", "Quality of the time-of-day effects.", 0x61c, Kind::I32, QUALITY, When::Now),
