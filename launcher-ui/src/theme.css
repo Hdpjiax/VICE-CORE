@@ -131,51 +131,57 @@
   --danger: #ffffff;
 }
 
-/* === VICE CORE v1.4.0 Floating Midnight-Glass Card Design === */
-:root:not([data-theme]), :root[data-theme="ember"] {
-  --bg: #070911;
-  --bg-elevated: #0e1322;
-  --surface: #141b30;
-  --surface-hover: #1c2642;
-  --border: #232f52;
-  --border-strong: #344575;
-  --fg: #f0f4ff;
-  --fg-muted: #98a8cf;
-  --fg-subtle: #64759e;
-  --accent: #00e5ff;
-  --accent-fg: #031018;
+/* === VICE-CORE v1.9.3 — Vice Carbon & Electric Teal / Sunset Coral Palette === */
+:root:not([data-theme]),
+:root[data-theme="ember"],
+:root[data-theme="obsidian"] {
+  --bg: #07090f;
+  --bg-elevated: #0d1220;
+  --surface: #141c30;
+  --surface-hover: #1d2844;
+  --border: #1e2a45;
+  --border-strong: #2f436b;
+  --fg: #f4f7ff;
+  --fg-muted: #98a9cc;
+  --fg-subtle: #64769b;
+  --accent: #00e5c8;
+  --accent-secondary: #ff5e62;
+  --accent-gold: #ffbe4c;
+  --accent-fg: #041214;
   --ok: #10e89a;
-  --warn: #ffb84d;
-  --danger: #ff3b7f;
+  --warn: #ffbe4c;
+  --danger: #ff5e62;
 }
 
-/* Floating glass sidebar + elevated card workspace */
+/* Signature ambient Vice Carbon backdrop */
 .shell, .app-shell {
   padding: 10px;
   gap: 12px;
-  background: radial-gradient(circle at 15% 0%, rgba(0, 229, 255, 0.08), transparent 45%),
-              radial-gradient(circle at 90% 100%, rgba(255, 59, 127, 0.08), transparent 45%),
-              var(--bg);
+  background:
+    radial-gradient(ellipse 65% 45% at 8% -5%, rgba(0, 240, 255, 0.13), transparent 58%),
+    radial-gradient(ellipse 60% 50% at 96% 105%, rgba(255, 46, 151, 0.14), transparent 60%),
+    radial-gradient(ellipse 40% 30% at 50% 0%, rgba(255, 184, 77, 0.05), transparent 55%),
+    var(--bg);
 }
 .sidebar {
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
+  background: linear-gradient(180deg, rgba(14, 20, 38, 0.94), rgba(9, 13, 25, 0.96));
+  border: 1px solid rgba(0, 240, 255, 0.16);
   border-radius: 14px;
   padding: 16px 12px;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 main, .main, .content {
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
+  background: linear-gradient(180deg, rgba(13, 18, 34, 0.92), rgba(9, 13, 24, 0.96));
+  border: 1px solid rgba(255, 255, 255, 0.07);
   border-radius: 14px;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 button, select, input {
   border-radius: 10px !important;
-  transition: background-color 140ms ease, border-color 140ms ease, transform 100ms ease;
+  transition: background-color 150ms ease, border-color 150ms ease, box-shadow 180ms ease, transform 100ms ease;
 }
 button:active {
-  transform: scale(0.985);
+  transform: scale(0.98);
 }
 .promo-links, .community-links, a[href*="fluxer"], a[href*="ko-fi"] {
   display: none !important;

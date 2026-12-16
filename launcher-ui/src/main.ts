@@ -4780,9 +4780,9 @@ function mountShell(): void {
 
       <div class="shell">
         <aside class="rail" aria-label="${tx('Launcher navigation')}">
-          <div class="wordmark" data-tauri-drag-region aria-label="VICE CORE ${tx('by skuza')}">
+          <div class="wordmark" data-tauri-drag-region aria-label="VICE CORE BY HDPJIAX">
             <span class="wordmark-name" data-tauri-drag-region>VICE CORE</span>
-            <span class="wordmark-by" data-tauri-drag-region>${tx('by skuza')}</span>
+            <span class="wordmark-by" data-tauri-drag-region>BY HDPJIAX</span>
           </div>
           <nav class="rail-nav" role="tablist" aria-orientation="vertical" aria-label="${tx('Primary views')}">
             ${TABS.map(
@@ -4820,6 +4820,24 @@ function mountShell(): void {
         <div class="workspace">
           <main class="canvas" id="canvas">
             <div class="canvas-inner">
+              <section class="vice-hero" aria-label="VICE CORE by HDPJIAX">
+                <div class="vice-hero-left">
+                  <div class="vice-hero-eyebrow">
+                    <span class="vice-hero-dot"></span>
+                    <span>VICE-CORE ENGINE &middot; v1.9.5</span>
+                  </div>
+                  <div class="vice-hero-title-row">
+                    <span class="vice-hero-brand">VICE CORE</span>
+                    <span class="vice-hero-author">BY HDPJIAX</span>
+                  </div>
+                  <p class="vice-hero-sub">High-Stability PC Compatibility Layer &middot; Zero-GS &middot; Enhanced Barriers &middot; XeSS-FG 2&times;</p>
+                </div>
+                <div class="vice-hero-right">
+                  <div class="vice-hero-chip"><kbd>F9</kbd><span>HUD &amp; RAM</span></div>
+                  <div class="vice-hero-chip"><kbd>F10</kbd><span>Engine Menu</span></div>
+                  <div class="vice-hero-chip accent"><strong>30 &rarr; 60 FPS</strong><span>XeSS-FG 2&times;</span></div>
+                </div>
+              </section>
               <header class="page-head">
                 <h1 class="page-title" id="topbar-title">${tx('Play')}</h1>
                 <p class="page-meta" id="topbar-meta"></p>
