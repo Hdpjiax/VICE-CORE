@@ -297,22 +297,43 @@ pub fn ask(count: u32) -> u32 {
     wanted().1
 }
 
-/// Asks for a generator (1 DLSS, 2 FSR, 3 MVFG, 4 DittoSR; `None`: the
+/// Asks for a generator (1 DLSS, 2 FSR, 3 MVFG, 4 DittoSR, 5 XeSS; `None`: the
 /// default, DLSS where it can generate, else FSR), from any thread at any
-/// time; taken at the title's next present.
+/// time; taken at the title's next present (XeSS is picked up at startup by [`crate::xefg`]).
 pub fn ask_generator(which: Option<u32>) {
     ASKED_GENERATOR.store(
         match which {
-            Some(n @ (1..=4)) => n,
+            Some(n @ (1..=5)) => n,
             _ => 0,
         },
         Relaxed,
     );
 }
 
+/// Multiplier asked for Intel XeSS frame generation (2..=4, or 0 when not asked).
+pub(crate) fn asked_xess_multiplier() -> u32 {
+    if ASKED_GENERATOR.load(Relaxed) != 5 {
+        return 0;
+    }
+    let generated = ASKED.load(Relaxed);
+    if (1..=3).contains(&generated) { generated + 1 } else { 0 }
+}
+
 /// For the settings menu: how frame generation stands against what was
 /// asked for, and which generator generates; empty while none is asked for.
 pub fn status() -> String {
+    if crate::xefg::presents() {
+        let cap_note = match crate::xefg::capped() {
+            Some((req, cap)) => format!(" ({req}x requested; capped at {cap}x on non-Intel GPUs)"),
+            None => String::new(),
+        };
+        return match crate::xefg::status() {
+            Some((version, shown)) => {
+                format!("Intel XeSS {version} {shown}x generates (chosen at startup){cap_note}.")
+            }
+            None => format!("Intel XeSS frame generation is on (chosen at startup){cap_note}, waiting for frames."),
+        };
+    }
     let asked = asked();
     if asked == 0 {
         return String::new();
@@ -1245,8 +1266,8 @@ pub(crate) const CARD_INPUTS: &str = "layer: frame generation's copies of depth 
 /// `title_list`: the frame's depth and motion vectors are copied where the
 /// dispatch stands, and its camera is read.
 pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
-    // Streamline's frame generation (`crate::slfg`) tags the same copies.
-    if generated_each() == 0 && !(crate::slfg::live() && asked() != 0) {
+    // Streamline's frame generation (`crate::slfg`) and Intel XeSS-FG (`crate::xefg`) tag the same copies.
+    if generated_each() == 0 && !(crate::slfg::live() && asked() != 0) && !crate::xefg::presents() {
         return;
     }
     let _zone = larp_tracy::zone!("frame generation: copy the frame's inputs");
@@ -1328,6 +1349,44 @@ pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
 fn take_pending<T>(pending: &mut Vec<(usize, T)>, list: usize) -> Option<T> {
     let index = pending.iter().position(|(key, _)| *key == list)?;
     Some(pending.remove(index).1)
+}
+
+pub(crate) const XEFG_INPUT_STATE: D3D12_RESOURCE_STATES = INPUT_REST;
+
+/// What XeSS frame generation ([`crate::xefg`]) takes of the frame the title presents next.
+pub(crate) struct XefgInputs {
+    pub(crate) depth: ID3D12Resource,
+    pub(crate) vectors: ID3D12Resource,
+    pub(crate) vectors_size: [u32; 2],
+    pub(crate) vectors_scale: [f32; 2],
+    pub(crate) jitter: [f32; 2],
+    pub(crate) reset: bool,
+    pub(crate) depth_inverted: bool,
+    pub(crate) vectors_jittered: bool,
+    pub(crate) vectors_at_output: bool,
+    pub(crate) camera: Option<([[f32; 4]; 4], [[f32; 4]; 4])>,
+}
+
+/// The inputs of the last frame submitted, taken for Intel XeSS-FG.
+pub(crate) fn take_for_xefg() -> Option<XefgInputs> {
+    let i = held(&SUBMITTED).take()?;
+    let camera = i
+        .camera
+        .as_ref()
+        .and_then(|c| View::of(c, &i))
+        .map(|v| (single(&v.from_world), single(&v.to_clip)));
+    Some(XefgInputs {
+        depth: i.copies.depth.clone(),
+        vectors: i.copies.vectors.clone(),
+        vectors_size: i.vectors_size,
+        vectors_scale: i.vectors_scale,
+        jitter: i.jitter,
+        reset: i.reset,
+        depth_inverted: i.depth_inverted,
+        vectors_jittered: i.vectors_jittered,
+        vectors_at_output: i.vectors_at_output,
+        camera,
+    })
 }
 
 /// The title discards this recording on list reset or destruction. Inputs
@@ -1506,14 +1565,20 @@ fn ran_in_order(sent: impl Iterator<Item = u64>, finished: u64) -> Vec<usize> {
     ran.into_iter().map(|(_, place)| place).collect()
 }
 
+/// Number of rotating HUD-less color copies handed to AMD's FSR FG proxy swap
+/// chain so frame N+1 never overwrites frame N's `hudless` texture while the
+/// proxy's async present thread is still diffing/interpolating frame N (vodka-rdna 20b03d5).
+const PROXY_HUDLESS_RING: usize = 4;
+
 /// The pictures of ours a frame goes through: the title's own, kept until
 /// it is shown, and the generated ones; and our copies of the planes the
 /// title lays over its picture, each with the format it is read in.
 struct Pictures {
     kept: ID3D12Resource,
     generated: Vec<ID3D12Resource>,
-    /// The proxy reads this at Present, after the prepare list has run.
-    proxy_hudless: Option<ID3D12Resource>,
+    /// The proxy reads from a rotating 4-buffer ring at Present, after the prepare list has run.
+    proxy_hudless: Option<[ID3D12Resource; PROXY_HUDLESS_RING]>,
+    proxy_hudless_next: std::sync::atomic::AtomicUsize,
     over: Vec<(ID3D12Resource, DXGI_FORMAT)>,
     made_for: (u32, u32, i32),
     /// Width, height and format of each of the title's planes over it.
@@ -2324,7 +2389,11 @@ impl Presenting {
             Some(h) => {
                 let mut desc = unsafe { h.GetDesc() };
                 desc.Alignment = 0;
-                Some(texture(&desc, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)?)
+                let mut ring = Vec::with_capacity(PROXY_HUDLESS_RING);
+                for _ in 0..PROXY_HUDLESS_RING {
+                    ring.push(texture(&desc, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)?);
+                }
+                ring.try_into().ok()
             }
             None => None,
         };
@@ -2339,7 +2408,15 @@ impl Presenting {
                 Some((texture(&desc, OVER_REST)?, plane.1))
             })
             .collect::<Option<Vec<_>>>()?;
-        let made = Arc::new(Pictures { kept, generated, proxy_hudless, over, made_for: key, over_for });
+        let made = Arc::new(Pictures {
+            kept,
+            generated,
+            proxy_hudless,
+            proxy_hudless_next: std::sync::atomic::AtomicUsize::new(0),
+            over,
+            made_for: key,
+            over_for,
+        });
         if let Some(old) = self.pictures.replace(made.clone()) {
             self.retire(Box::new(old));
         }
@@ -3068,8 +3145,12 @@ pub(crate) fn present(
                     list.ResourceBarrier(&to_write);
                 }
                 // The colour without the interface, read by the evaluation
-                // (ours, a copy's destination at rest).
-                if let (Some(source), Some(copy)) = (&hudless, &pictures.proxy_hudless) {
+                // (ours, a copy's destination at rest). Under AMD's swap chain
+                // proxy, rotate across `PROXY_HUDLESS_RING` textures so the
+                // next frame cannot overwrite a texture still being interpolated.
+                let proxy_hudless_copy = if let (Some(source), Some(ring)) = (&hudless, &pictures.proxy_hudless) {
+                    let slot = pictures.proxy_hudless_next.fetch_add(1, Relaxed) % PROXY_HUDLESS_RING;
+                    let copy = &ring[slot];
                     list.ResourceBarrier(&[
                         transition(source, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE),
                         transition(copy, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST),
@@ -3079,13 +3160,17 @@ pub(crate) fn present(
                         transition(source, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST),
                         transition(copy, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
                     ]);
-                } else if let Some(hudless) = &hudless {
-                    list.ResourceBarrier(&[transition(
-                        hudless,
-                        D3D12_RESOURCE_STATE_COPY_DEST,
-                        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                    )]);
-                }
+                    Some(copy)
+                } else {
+                    if let Some(hudless) = &hudless {
+                        list.ResourceBarrier(&[transition(
+                            hudless,
+                            D3D12_RESOURCE_STATE_COPY_DEST,
+                            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                        )]);
+                    }
+                    None
+                };
                 zones.mark(list, feature.made_for.generator.card_name());
                 match &feature.of {
                     Of::Ngx(ngx) => {
@@ -3141,7 +3226,7 @@ pub(crate) fn present(
                             right,
                             forward,
                             hudless: if amd_path {
-                                hudless.as_ref().and(pictures.proxy_hudless.as_ref())
+                                proxy_hudless_copy
                             } else {
                                 hudless.as_ref()
                             },
