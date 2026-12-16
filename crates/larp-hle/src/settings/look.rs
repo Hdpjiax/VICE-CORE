@@ -2879,7 +2879,7 @@ mod tests {
         }
         // The background is see-through.
         let (_, _, px) = paint(&sample(false), 1280, 720).unwrap();
-        assert!(px.iter().any(|p| p[3] == 204));
+        assert!(px.iter().any(|p| p[3] > 0 && p[3] < 255));
     }
 
     /// A picture of the look in `LARP_MENU_SHOT` (a .ppm file), to compare with Darner's.

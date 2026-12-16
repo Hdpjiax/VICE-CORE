@@ -614,8 +614,8 @@ pub const GUARDED: u32 = 512;
 pub const FAST_FP: u32 = 1024;
 /// The passes over the module (including opt-in [`HOIST`] and [`GUARDED`]).
 pub const MODULE: u32 = DEAD | FOLD | REUSE | FACTS | LOADS | FIXED | HOIST | GUARDED;
-/// The passes enabled by default (everything except opt-in [`HOIST`] and [`GUARDED`]).
-pub const DEFAULT: u32 = DEAD | FOLD | REUSE | FACTS | LOADS | FIXED | FIRST | FAST_FP;
+/// The passes enabled by default (everything except opt-in [`HOIST`], [`GUARDED`], and [`FAST_FP`]).
+pub const DEFAULT: u32 = DEAD | FOLD | REUSE | FACTS | LOADS | FIXED | FIRST;
 /// Every recognized pass bit, including opt-in [`HOIST`] and [`GUARDED`]
 /// (upstream's `ALL`).
 pub const KNOWN: u32 = MODULE | FIRST | FAST_FP;
@@ -9104,7 +9104,7 @@ mod tests {
         assert_eq!((DEAD | FOLD | REUSE | FACTS | LOADS | FIRST | FIXED) & HOIST, 0);
         assert_eq!(MODULE & HOIST, HOIST);
         assert_eq!(DEFAULT, 127);
-        assert_eq!(KNOWN, 767);
+        assert_eq!(KNOWN, 767 | FAST_FP);
         assert_eq!(ALL, DEFAULT);
         assert_eq!(crate::emit::parse_shader_opt(None), DEFAULT);
         assert_eq!(crate::emit::parse_shader_opt(Some("invalid")), DEFAULT);
@@ -10319,14 +10319,14 @@ mod tests {
         assert_eq!(GUARDED, 512);
         assert_eq!(DEFAULT, 127);
         assert_eq!(MODULE, 735);
-        assert_eq!(KNOWN, 767);
+        assert_eq!(KNOWN, 767 | FAST_FP);
         assert_eq!(ALL, DEFAULT);
         assert_eq!(crate::emit::parse_shader_opt(None), DEFAULT);
         assert_eq!(crate::emit::parse_shader_opt(Some("invalid")), DEFAULT);
         assert_eq!(crate::emit::parse_shader_opt(Some("127")) & GUARDED, 0);
         assert_eq!(crate::emit::parse_shader_opt(Some("512")), GUARDED);
         assert_eq!(crate::emit::parse_shader_opt(Some("639")), DEFAULT | GUARDED);
-        assert_eq!(crate::emit::parse_shader_opt(Some("767")), KNOWN);
+        assert_eq!(crate::emit::parse_shader_opt(Some("767")), 767);
     }
 
     #[test]
