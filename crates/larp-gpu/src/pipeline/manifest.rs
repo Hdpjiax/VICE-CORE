@@ -61,7 +61,12 @@ const STALE: &str = "another build's, replaced at the next save";
 /// residency/UMA knobs move memory, never a pipeline's description.
 /// Not `LARP_RT`: whether host ray tracing runs is left in the identity,
 /// as it decides which host passes and pipelines a run makes at all.
-const RUNTIME_ONLY: [&str; 47] = [
+const RUNTIME_ONLY: [&str; 52] = [
+    "LARP_HEAP_DIRECT",
+    "LARP_KEEP_SRV_LAYOUT",
+    "LARP_JOIN_WAKE",
+    "LARP_WAIT_SPIN_US",
+    "LARP_CARD_TIMES",
     "LARP_PRELOAD",
     "LARP_KEEP_GRAPHICS_PIPELINES",
     "LARP_KEEP_DRAWN_PIPELINES",

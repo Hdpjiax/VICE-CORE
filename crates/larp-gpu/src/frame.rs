@@ -42,9 +42,12 @@ static LAST_BEGIN: Mutex<Option<Instant>> = Mutex::new(None);
 fn even_pacing() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("LARP_EVEN_PACING").is_ok_and(|v| v.trim() == "1");
+        let on = !matches!(
+            std::env::var("LARP_EVEN_PACING").as_deref().map(str::trim),
+            Ok("0" | "off" | "OFF" | "false" | "FALSE")
+        );
         if on {
-            tracing::info!("frame pacing: even (a frame begins at least one interval after the last, never sooner to catch up)");
+            tracing::info!("frame pacing: even (LARP_EVEN_PACING=0 disables; a frame begins at least one interval after the last)");
         }
         on
     })

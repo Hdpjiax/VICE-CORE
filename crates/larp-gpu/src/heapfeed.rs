@@ -60,6 +60,36 @@ use crate::host::{CopyClass, CopyRef};
 use crate::shadow::Shadow;
 use crate::staging::{Made, Piece, Staging, Want};
 
+mod direct;
+
+/// Whether `LARP_HEAP_DIRECT` is enabled (auto-on on `GPU_UPLOAD` hosts;
+/// `LARP_HEAP_DIRECT=0` disables).
+pub(crate) fn direct_wanted() -> bool {
+    direct::wanted()
+}
+
+/// Submission `number` is past its last take of the feed's copies: advances
+/// the direct-write cut under the feed's lock and waits for any in-place
+/// `GPU_UPLOAD` writes decided before this cut to drain (`SFENCE`).
+pub(crate) fn cut(number: u64) {
+    if !direct::in_use() {
+        return;
+    }
+    let epoch = {
+        let _feed = feed();
+        direct::cut_locked(number)
+    };
+    direct::wait_written(epoch);
+}
+
+/// Submission `number`'s command lists have been handed to the card, closing
+/// the post-cut window for in-place `GPU_UPLOAD` writes.
+pub(crate) fn executed(number: u64) {
+    if direct::in_use() {
+        direct::executed(number);
+    }
+}
+
 /// What the title's announcement was (for the counts only).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -390,16 +420,8 @@ impl Feed {
         start: usize,
         from: usize,
         to: usize,
-        cpu_dst: Option<*mut u8>,
         made: &mut Option<Made>,
     ) -> Result<(), Want> {
-        if let Some(base_ptr) = cpu_dst {
-            // GPU_UPLOAD zero-copy fast path: write directly in-place to VRAM,
-            // bypassing staging arenas and CopyBufferRegion commands entirely.
-            let dst = unsafe { base_ptr.add(from - start) };
-            take(from, dst, to - from);
-            return Ok(());
-        }
         let len = (to - from) as u64;
         let Piece { buffer, offset, data, arena } = self.staging.cut_from(len, made)?;
         // With the check: taken into the model, and from there into the
@@ -412,10 +434,12 @@ impl Feed {
             // apart from the model.
             unsafe { std::ptr::copy_nonoverlapping(beside.as_ptr(), data, to - from) };
             self.push_queued(buffer, offset, arena, (from - start) as u64, len);
+            direct::queued(from - start, to - start);
             return Ok(());
         }
         take(from, data, to - from);
         self.push_queued(buffer, offset, arena, (from - start) as u64, len);
+        direct::queued(from - start, to - start);
         Ok(())
     }
 }
@@ -451,7 +475,7 @@ pub(crate) fn fill(shadow: &Arc<Shadow>) -> bool {
         if check_on() {
             feed.model = Some(vec![0; end - start]);
         }
-        if let Err(want) = feed.queue(start, start, end, cpu_dst, &mut made) {
+        if let Err(want) = feed.queue(start, start, end, &mut made) {
             #[cfg(feature = "diagnostics")]
             {
                 feed.model = None;
@@ -477,6 +501,9 @@ pub(crate) fn fill(shadow: &Arc<Shadow>) -> bool {
             );
         }
         feed.heap = Some(Heap { start, end, shadow: shadow.clone() });
+        if cpu_dst.is_some() {
+            direct::start(end - start);
+        }
         // (Before the range: a caller that finds the range finds the copy.)
         let _ = FED.set(shadow.clone());
         RANGE[0].store(start as u64, Ordering::Release);
@@ -485,7 +512,7 @@ pub(crate) fn fill(shadow: &Arc<Shadow>) -> bool {
         drop(made);
         if cpu_dst.is_some() {
             tracing::info!(
-                "the title's graphics heap {start:#x}+{len:#x}: mapped in GPU_UPLOAD (zero-copy in-place, 0 CopyBufferRegion)"
+                "the title's graphics heap {start:#x}+{len:#x}: mapped in GPU_UPLOAD (fence-tracked direct writes via LARP_HEAP_DIRECT)"
             );
         } else {
             tracing::info!(
@@ -682,11 +709,26 @@ pub fn written(address: usize, len: usize, event: Event) {
         let cpu_dst = heap.shadow.cpu_ptr();
         // The range that wants upload memory, and where it begins.
         let mut wanted: Option<(Want, usize)> = None;
+        let mut in_place: Vec<(usize, usize)> = Vec::new();
         if from < to {
             let pieces = outside(from, to, &feed.cards_own);
             let mut kept = 0;
             for (a, b) in pieces {
-                match feed.queue(start, a, b, cpu_dst, &mut made) {
+                if cpu_dst.is_some() && direct::may(a - start, b - start) {
+                    direct::wrote(a - start, b - start);
+                    in_place.push((a, b));
+                    kept += b - a;
+                    count(2 * event as usize, 1);
+                    count(2 * event as usize + 1, (b - a) as u64);
+                    #[cfg(feature = "diagnostics")]
+                    if let Feed { follow, model: Some(model), .. } = &mut *feed {
+                        let beside = &mut model[a - start..b - start];
+                        take(a, beside.as_mut_ptr(), b - a);
+                        follow.stated(a, b, event, model, start);
+                    }
+                    continue;
+                }
+                match feed.queue(start, a, b, &mut made) {
                     Ok(()) => {
                         kept += b - a;
                         count(2 * event as usize, 1);
@@ -713,7 +755,19 @@ pub fn written(address: usize, len: usize, event: Event) {
                 count(REFUSED + 1, (passed - kept) as u64);
             }
         }
+        // Take WRITE_ORDER and enter the direct write epoch WHILE `feed` is still
+        // held so memcpy order matches decision order (P1, #5707), then release
+        // `feed` before writing WC card memory and draining with SFENCE.
+        let direct_guard = (!in_place.is_empty()).then(|| (direct::write_order(), direct::writing(in_place.len())));
         drop(feed);
+        if let (Some((_order, direct_epoch)), Some(base_ptr)) = (direct_guard, cpu_dst) {
+            for &(a, b) in &in_place {
+                // SAFETY: `base_ptr` maps the entire `[start, end)` GPU_UPLOAD heap.
+                let dst = unsafe { base_ptr.add(a - start) };
+                take(a, dst, b - a);
+            }
+            direct::written(direct_epoch, in_place.len());
+        }
         count(HELD_US, held.elapsed().as_micros() as u64);
         // Made for a range that came out otherwise: dropped unlocked.
         drop(made.take());
@@ -1650,6 +1704,7 @@ pub(crate) fn line(frames: f64) {
     if !made() {
         return;
     }
+    direct::line(frames);
     let n = |v: u64| v as f64 / frames;
     let mb = |v: u64| v as f64 / 1e6 / frames;
     let e = |event: Event| (n(c[2 * event as usize]), mb(c[2 * event as usize + 1]));
@@ -1799,6 +1854,7 @@ pub(crate) fn take_for_send(number: u64) -> Option<(Vec<Queued>, ID3D12Resource)
             return None;
         }
         let queued = std::mem::take(&mut feed.queued);
+        direct::sent(queued.iter().map(|q| (q.at, q.len)), number);
         take_queued_pieces(&queued, |q| (q.arena, q.pieces), |arena| feed.staging.taken(arena, number));
         let heap = feed.heap.as_ref()?;
         (queued, heap.shadow.buffer.clone())
@@ -1821,6 +1877,7 @@ pub(crate) fn send(host: &crate::host::Host, number: u64) {
             return;
         }
         let queued = std::mem::take(&mut feed.queued);
+        direct::sent(queued.iter().map(|q| (q.at, q.len)), number);
         take_queued_pieces(&queued, |q| (q.arena, q.pieces), |arena| feed.staging.taken(arena, number));
         let Some(heap) = &feed.heap else { return };
         (queued, heap.shadow.buffer.clone())

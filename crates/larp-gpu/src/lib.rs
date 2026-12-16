@@ -20,6 +20,7 @@ pub mod framewaits;
 #[cfg(feature = "aftermath")]
 mod aftermath;
 mod allocators;
+mod heappass;
 mod askwhy;
 mod texheap;
 mod barriers;
@@ -64,6 +65,7 @@ pub mod slfg;
 pub mod ffx;
 pub mod fsr;
 mod fsrfg;
+pub mod xefg;
 mod mvfg;
 pub mod capture;
 pub mod console;
