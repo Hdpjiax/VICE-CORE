@@ -3439,17 +3439,30 @@ function setLaunchOptionValue(key: keyof LaunchOptions, value: string | boolean 
   Object.assign(config.launch, { [key]: value })
   if (key === 'console') {
     const isS = value === 'series-s'
-    config.launch.resolution = isS ? '1664x936' : '1920x1080'
-    config.launch.cardBudget = isS ? 7168 : 8192
+    config.launch.resolution = isS ? '1920x1080' : '2560x1440'
+    config.launch.cardBudget = null
+    config.launch.keptMipsMb = isS ? 256 : 512
     config.launch.streamBudget = null
     saveTitleSetting('upscaler', 'fsr')
-    saveTitleSetting('upscaler_mode', isS ? 'balanced' : 'quality')
-    saveTitleSetting('frame_rate', '60')
-    saveTitleSetting('texture_detail', '1 level down')
+    saveTitleSetting('fsr_version', 'auto')
+    saveTitleSetting('upscaler_mode', 'quality')
+    saveTitleSetting('dynamic_resolution', 'auto')
+    saveTitleSetting('frame_rate', '30')
+    saveTitleSetting('frame_generator', 'xess')
+    saveTitleSetting('frame_generation', '2x')
+    saveTitleSetting('host_vrs', 'off')
+    saveTitleSetting('rt_fast_trace', 'auto')
+    saveTitleSetting('texture_detail', isS ? '1 level down' : 'full')
+    saveTitleSetting('texture_upgrades_a_frame', '2')
     saveTitleSetting('global_illumination_quality', 'medium')
+    saveTitleSetting('directional_shadow_quality', 'medium')
+    saveTitleSetting('directional_screen_space_shadow_quality', '0')
+    saveTitleSetting('hair_simulation_quality', 'low')
+    saveTitleSetting('hair_detail_quality', 'low')
+    saveTitleSetting('ssro_sample_count', '1')
+    saveTitleSetting('volumetrics_raymarch_resolution_unclamped', 'off')
     saveTitleSetting('rt_dynamic_shadows', 'off')
     saveTitleSetting('reflex', 'off')
-    saveTitleSetting('desired_fps', '60')
   }
   const field = launchFields.find(f => f.key === key)
   const label = key === 'resolution' ? t('Resolution') : t(field?.label ?? key)

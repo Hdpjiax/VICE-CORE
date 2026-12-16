@@ -349,7 +349,7 @@ impl Pending {
     /// decoration bake draws its characters' skin once, while it loads.
     fn lasting(&self) -> bool {
         self.computes()
-            || self.shaders.iter().any(|s| crate::draw::BAKE_PIXEL_SHADERS.contains(&s.hash.as_str()))
+            || self.shaders.iter().any(|s| s.cull || crate::draw::BAKE_PIXEL_SHADERS.contains(&s.hash.as_str()))
     }
 
     /// Its shaders with the title's names for them, from their containers
@@ -482,17 +482,40 @@ fn drawn_commit_headroom_low(headroom_bytes: u64) -> bool {
     headroom_bytes < DRAWN_LOW_COMMIT_HEADROOM_BYTES
 }
 
+/// Cap warm-start resident graphics pipelines at 60% of card VRAM budget so
+/// 8–12 GB GPUs keep headroom for world copies, RT structures, and FG contexts.
+const PRELOAD_CARD_TENTHS: u64 = 6;
+
+fn card_allows_preload(card: Option<(u64, u64)>) -> bool {
+    match card {
+        Some((budget, used)) => used <= (budget / 10) * PRELOAD_CARD_TENTHS,
+        None => true,
+    }
+}
+
 fn refresh_drawn_commit_guard() {
     // The one owner is `pressure`: headroom against the commit ceiling
     // (page-file growth included), paused under 4 GiB and resumed at 6 GiB,
     // so one low reading no longer pauses retention for the whole run.
-    let paused = crate::pressure::commit_retention_paused();
+    let card = crate::cardmem::figures().map(|f| (f.budget, f.used));
+    let card_full = !card_allows_preload(card);
+    let paused = crate::pressure::commit_retention_paused() || card_full;
     let was = DRAWN_COMMIT_LOW.swap(paused, Ordering::Relaxed);
     if paused && !was && !DRAWN_COMMIT_WARNED.swap(true, Ordering::Relaxed) {
-        tracing::warn!(
-            floor_mib = DRAWN_LOW_COMMIT_HEADROOM_BYTES >> 20,
-            "pipelines: Windows commit headroom fell below 4 GiB; pausing drawn-pipeline and quad mask variant retention to avoid OOM"
-        );
+        if card_full {
+            let (budget_mb, used_mb) = card.map_or((0, 0), |(b, u)| (b >> 20, u >> 20));
+            tracing::info!(
+                card_used_mb = used_mb,
+                card_budget_mb = budget_mb,
+                ceiling_mb = (budget_mb / 10) * PRELOAD_CARD_TENTHS,
+                "pipelines: card memory reached 60% preload ceiling; remaining pipelines load on demand"
+            );
+        } else {
+            tracing::warn!(
+                floor_mib = DRAWN_LOW_COMMIT_HEADROOM_BYTES >> 20,
+                "pipelines: Windows commit headroom fell below 4 GiB; pausing drawn-pipeline and quad mask variant retention to avoid OOM"
+            );
+        }
     }
 }
 
@@ -2714,8 +2737,11 @@ fn amd_glass_left_out(shaders: &[Arc<Shader>]) -> bool {
     });
     let skip = glass_skipped(asked, || {
         static IS_WINDOWS_AMD: OnceLock<bool> = OnceLock::new();
-        *IS_WINDOWS_AMD
-            .get_or_init(|| !crate::host::on_wine() && crate::host::host().is_some_and(|h| h.is_amd()))
+        *IS_WINDOWS_AMD.get_or_init(|| {
+            crate::vice_opt::amd_rdna2_skip_glass_prepass()
+                && !crate::host::on_wine()
+                && crate::host::host().is_some_and(|h| h.is_amd())
+        })
     });
     skip && shaders
         .iter()
@@ -3398,6 +3424,7 @@ mod tests {
         let shader = Arc::new(Shader {
             stage,
             hash: name.to_owned(),
+            cull: false,
             container: Default::default(),
             translated: OnceLock::new(),
             quad: OnceLock::new(),

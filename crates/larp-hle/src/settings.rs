@@ -395,6 +395,33 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             }
         }
         Target::PropLodScale => text.trim().parse::<f64>().ok().map(|v| v.clamp(0.25, 2.0)),
+        Target::RtFastTrace => match text.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(0.0),
+            "all" | "blas" | "1" | "on" => Some(1.0),
+            "tlas" => Some(2.0),
+            "0" | "off" | "false" | "no" => Some(3.0),
+            _ => None,
+        },
+        Target::FsrVersion => match text.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(0.0),
+            "3" | "3.1" | "3.1.6" => Some(1.0),
+            "4" | "4.1" | "4.1.2" => Some(2.0),
+            _ => None,
+        },
+        Target::HostVrs => match text.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(0.0),
+            "off" | "0" | "1x1" | "false" | "no" => Some(1.0),
+            "1x2" => Some(2.0),
+            "2x1" => Some(3.0),
+            "2x2" | "on" | "1" => Some(4.0),
+            _ => None,
+        },
+        Target::DynamicResolution => match text.trim().to_ascii_lowercase().as_str() {
+            "off" | "0" | "false" | "no" => Some(0.0),
+            "auto" | "on" | "1" | "true" | "balanced" => Some(1.0),
+            "aggressive" | "2" | "perf" | "performance" => Some(2.0),
+            _ => None,
+        },
     };
     match value {
         Some(v) => Some((text.trim().to_owned(), v)),
@@ -430,6 +457,10 @@ fn ours(target: Target, value: Option<f64>) {
         Target::FrameGenerator => larp_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
         Target::TextureDetail => larp_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
         Target::PropLodScale => prop_lod_want(value),
+        Target::RtFastTrace => larp_gpu::rt::set_fast_trace_mode(value.unwrap_or(0.0) as u8),
+        Target::FsrVersion => larp_gpu::fsr::set_version_mode(value.unwrap_or(0.0) as u8),
+        Target::HostVrs => larp_gpu::draw::set_host_vrs_mode(value.unwrap_or(1.0) as u8),
+        Target::DynamicResolution => larp_gpu::dynres::set_mode(value.unwrap_or(1.0) as u8),
         Target::NvapiCvv => larp_gpu::nvapi::ask(value.is_some_and(|v| v >= 0.5)),
         Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
         Target::Language => {
@@ -491,6 +522,10 @@ fn ours_status(target: Target) -> String {
         Target::FrameGenerator => larp_gpu::dlssfg::status(),
         Target::TextureDetail => larp_gpu::cardmem::texture_drop_status(),
         Target::NvapiCvv => larp_gpu::nvapi::status(),
+        Target::RtFastTrace => larp_gpu::rt::fast_trace_status(),
+        Target::FsrVersion => larp_gpu::fsr::version_status(),
+        Target::HostVrs => larp_gpu::draw::host_vrs_status(),
+        Target::DynamicResolution => larp_gpu::dynres::status(),
         Target::Language
         | Target::FirstPerson
         | Target::PropLodScale
@@ -1123,6 +1158,10 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::FrameGenerator
             | Target::TextureDetail
             | Target::PropLodScale
+            | Target::RtFastTrace
+            | Target::FsrVersion
+            | Target::HostVrs
+            | Target::DynamicResolution
             | Target::NvapiCvv
             | Target::FirstPerson
             | Target::Language => None,
@@ -1176,6 +1215,10 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::FrameGenerator
             | Target::TextureDetail
             | Target::PropLodScale
+            | Target::RtFastTrace
+            | Target::FsrVersion
+            | Target::HostVrs
+            | Target::DynamicResolution
             | Target::NvapiCvv
             | Target::FirstPerson
             | Target::Language => {}
@@ -1211,7 +1254,11 @@ pub unsafe fn applying(block: *mut u8) {
         if o.def.key == "frame_rate" {
             // The cap the block takes: the frame clock follows it (120 and
             // 240 need a faster clock than the 60 Hz the title asks for).
-            larp_gpu::frame::setting_rate(effective.unwrap_or(was) as u32);
+            let rate = effective.unwrap_or(was) as u32;
+            larp_gpu::frame::setting_rate(rate);
+            if rate > 0 {
+                larp_gpu::dynres::set_target_fps(rate as f32);
+            }
         }
         match effective {
             None => o.title = Some(was),

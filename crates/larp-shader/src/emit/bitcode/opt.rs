@@ -608,13 +608,17 @@ pub const FIRST: u32 = 32;
 pub const HOIST: u32 = 128;
 /// Backward demand propagation of dominating branch/select/conjunction facts (opt-in).
 pub const GUARDED: u32 = 512;
+/// Fast IEEE-relaxed floating-point lowering (1-op hardware `legacyF32ToF16`,
+/// native `FMax`/`FMin`/`Saturate`/`Cos`/`Sin`, and LLVM `fast` math flags on
+/// non-position/non-depth f32 arithmetic for hardware FMA fusion).
+pub const FAST_FP: u32 = 1024;
 /// The passes over the module (including opt-in [`HOIST`] and [`GUARDED`]).
 pub const MODULE: u32 = DEAD | FOLD | REUSE | FACTS | LOADS | FIXED | HOIST | GUARDED;
 /// The passes enabled by default (everything except opt-in [`HOIST`] and [`GUARDED`]).
-pub const DEFAULT: u32 = DEAD | FOLD | REUSE | FACTS | LOADS | FIXED | FIRST;
+pub const DEFAULT: u32 = DEAD | FOLD | REUSE | FACTS | LOADS | FIXED | FIRST | FAST_FP;
 /// Every recognized pass bit, including opt-in [`HOIST`] and [`GUARDED`]
 /// (upstream's `ALL`).
-pub const KNOWN: u32 = MODULE | FIRST;
+pub const KNOWN: u32 = MODULE | FIRST | FAST_FP;
 /// What VICE's `emit::parse_shader_opt` defaults to and masks by today:
 /// kept at [`DEFAULT`] so [`HOIST`] and [`GUARDED`] remain opt-in (see the
 /// module docs). Raise to [`KNOWN`] only together with that parser

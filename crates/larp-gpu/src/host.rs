@@ -2106,6 +2106,10 @@ pub(crate) fn log_removal_context() {
 /// detiling), then waiting for the GPU.
 static SUBMISSION_US: [std::sync::atomic::AtomicU64; 2] =
     [std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)];
+/// Per-stage microsecond breakdown of `SUBMISSION_US[0]` (`Host::submit` prep):
+/// `[begin, ask_once, steps_preludes, flush_snapshots, texture_send, small_heap_cut, card_before]`.
+static PREP_STAGES: [std::sync::atomic::AtomicU64; 7] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 7];
 
 /// After submissions: shader-written ranges compared and copied back into
 /// title memory (microseconds, bytes that differed), since the last
@@ -2708,7 +2712,7 @@ pub(crate) fn host_cell() -> &'static OnceLock<Option<Host>> {
 
 pub(crate) fn host() -> Option<&'static Host> {
 
-    HOST.get_or_init(|| match create() {
+    let h = HOST.get_or_init(|| match create() {
         Ok(host) => {
             require_shader_caps(&host.device);
             require_ray_queries(&host.device);
@@ -2719,7 +2723,16 @@ pub(crate) fn host() -> Option<&'static Host> {
             None
         }
     })
-    .as_ref()
+    .as_ref();
+    if h.is_some() {
+        // Use AtomicBool (not Once::call_once) because `query::prewarm` calls
+        // `host()` re-entrantly when allocating its first query chunks.
+        static PREWARMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !PREWARMED.swap(true, Ordering::AcqRel) {
+            crate::query::prewarm(8);
+        }
+    }
+    h
 }
 
 /// Whether a host device has already been created and reports UMA (never
@@ -3741,11 +3754,13 @@ fn create() -> windows::core::Result<Host> {
         let adapter = CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0))
             .and_then(|factory| factory.EnumAdapterByLuid::<IDXGIAdapter3>(device.GetAdapterLuid()))
             .ok();
-        let is_amd = adapter
-            .as_ref()
-            .and_then(|a| a.GetDesc1().ok())
-            .is_some_and(|d| d.VendorId == 0x1002);
+        let adapter_desc = adapter.as_ref().and_then(|a| a.GetDesc1().ok());
+        let is_amd = adapter_desc.as_ref().is_some_and(|d| d.VendorId == 0x1002);
+        let is_rdna2 = adapter_desc.as_ref().is_some_and(|d| {
+            d.VendorId == 0x1002 && (0x73A0..=0x73FF).contains(&d.DeviceId)
+        });
         larp_shader::emit::set_host_amd(is_amd);
+        larp_shader::emit::set_host_rdna2(is_rdna2);
         if is_amd {
             tracing::info!(
                 bvh_fences = larp_shader::emit::bvh_fences_enabled(),
@@ -4002,8 +4017,53 @@ fn enhanced_barriers(device: &ID3D12Device) -> windows::core::Result<()> {
         })
 }
 
-/// Places of a list's `held_lately`.
-const HELD_LATELY: usize = 8;
+/// Two held copies per set, so alternating colliding views stay lock-free.
+const HELD_LATELY_SETS: usize = 64;
+type HeldLately = [HeldSet; HELD_LATELY_SETS];
+
+#[derive(Default)]
+struct HeldSet([std::sync::atomic::AtomicUsize; 2]);
+
+impl HeldSet {
+    #[inline(always)]
+    fn contains(&self, copy: usize) -> bool {
+        self.0[0].load(Ordering::Relaxed) == copy || self.0[1].load(Ordering::Relaxed) == copy
+    }
+
+    /// Called under the deferred lock, after the map holds the copy.
+    #[inline]
+    fn remember(&self, copy: usize) {
+        let [first, second] = &self.0;
+        let old = first.load(Ordering::Relaxed);
+        if old != 0 {
+            if second.load(Ordering::Relaxed) == 0 {
+                second.store(copy, Ordering::Relaxed);
+                return;
+            }
+            second.store(old, Ordering::Relaxed);
+        }
+        first.store(copy, Ordering::Relaxed);
+    }
+
+    #[inline]
+    fn clear(&self) {
+        self.0[0].store(0, Ordering::Relaxed);
+        self.0[1].store(0, Ordering::Relaxed);
+    }
+}
+
+/// Places of a list's `used_lately` texture-use fast cache.
+const USED_LATELY: usize = 32;
+
+#[inline(always)]
+fn held_lately_set(copy: usize) -> usize {
+    ((copy as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 58) as usize
+}
+
+#[inline(always)]
+fn used_lately_slot(copy: usize) -> usize {
+    ((copy as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 59) as usize
+}
 
 /// A host command list, recorded from allocators of the threads that open
 /// it (`crate::allocators`).
@@ -4018,7 +4078,12 @@ pub(crate) struct HostList {
     /// its address falls on, 0 for none: [`HostList::hold_copy`] of one of
     /// them returns with no lock. Written with `deferred` locked, and
     /// emptied with it ([`HostList::clear`]), so a copy found here is held.
-    held_lately: [std::sync::atomic::AtomicUsize; HELD_LATELY],
+    held_lately: HeldLately,
+    /// Direct-mapped recent `(copy_ptr, wanted)` cache for [`HostList::uses`]
+    /// so repeat draws hitting the same MRTs/depth/SRV textures skip locking
+    /// `self.named` and hashing into `FastMap`.
+    used_lately_copy: [std::sync::atomic::AtomicUsize; USED_LATELY],
+    used_lately_wanted: [std::sync::atomic::AtomicU32; USED_LATELY],
     /// Upload memory for data the list's draws make (expanded vertices),
     /// reused after a reset.
     scratch: Mutex<Scratch>,
@@ -8631,7 +8696,9 @@ impl Host {
                 list,
                 list7,
                 deferred: Mutex::default(),
-                held_lately: Default::default(),
+                held_lately: std::array::from_fn(|_| HeldSet::default()),
+                used_lately_copy: Default::default(),
+                used_lately_wanted: Default::default(),
                 scratch: Mutex::default(),
                 named: Mutex::default(),
                 entries: Mutex::default(),
@@ -8720,6 +8787,7 @@ impl Host {
     /// it is closed and sent.
     fn small_list(&self) -> Option<Small> {
         let finished = FINISHED.load(Ordering::Acquire);
+        crate::detile_gpu::retire_scratch(finished);
         let kept = {
             let mut pool = SMALL_LISTS.lock().unwrap_or_else(|e| e.into_inner());
             // Those whose submission has finished give their allocators back.
@@ -9585,6 +9653,7 @@ impl Host {
         let mut seen: Vec<Seen> = Vec::new();
         let mut shows = Vec::new();
         let mut buffers = Vec::new();
+        let mut gpu_holds: Vec<Box<dyn Send>> = Vec::new();
         // SAFETY: the list's last submission finished; live textures and
         // upload buffers (retired below, held until then), footprints and
         // subresources inside them.
@@ -9613,6 +9682,32 @@ impl Host {
                                 };
                                 list.CopyTextureRegion(&to, 0, 0, 0, &from, None);
                             }
+                        }
+                        Op::GpuUpload { into, subresource, prepared } => {
+                            buffers.push(prepared.raw.clone());
+                            gpu_holds.push(Box::new(prepared.scratch_hold()));
+                            let Some(i) = find(&mut seen, into) else { continue };
+                            move_to(&mut seen, i, D3D12_RESOURCE_STATE_COPY_DEST, &mut barriers);
+                            if !barriers.is_empty() {
+                                list.ResourceBarrier(&std::mem::take(&mut barriers));
+                            }
+                            crate::detile_gpu::record(&list, prepared);
+                            let to = D3D12_TEXTURE_COPY_LOCATION {
+                                pResource: std::mem::transmute_copy(&seen[i].texture),
+                                Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: *subresource },
+                            };
+                            let from = D3D12_TEXTURE_COPY_LOCATION {
+                                pResource: std::mem::transmute_copy(&prepared.output),
+                                Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: prepared.footprint },
+                            };
+                            list.CopyTextureRegion(&to, 0, 0, 0, &from, None);
+                            list.ResourceBarrier(&[transition(
+                                &prepared.output,
+                                D3D12_RESOURCE_STATE_COPY_SOURCE,
+                                D3D12_RESOURCE_STATE_COMMON,
+                            )]);
                         }
                         Op::Copy { from, into, subresources } => {
                             let (Some(f), Some(i)) = (find(&mut seen, from), find(&mut seen, into)) else {
@@ -9676,6 +9771,7 @@ impl Host {
             crate::mips::sent(*handle);
         }
         keep_small(number, (lease, list), Vec::new());
+        crate::detile_gpu::keep_scratch(number, gpu_holds);
         self.card_sent(crate::queues::GRAPHICS);
         // Until this submission has finished (it is counted started).
         retire_unique_upload_buffers(buffers);
@@ -11854,6 +11950,9 @@ impl Host {
         // wait for the card and the copy-back have their own places on the
         // frame line (one run showed them twice, "preparing" 250 ms for 135).
         let mut settled = std::time::Duration::ZERO;
+        let t_ask = std::time::Instant::now();
+        PREP_STAGES[0].fetch_add((t_ask - started).saturating_sub(settled).as_micros() as u64, Ordering::Relaxed);
+        let settled_before_ask = settled;
         crate::submitzones::to(crate::submitzones::Place::AskOnce);
         crate::vmcalls::set(crate::vmcalls::Phase::AskOnce);
         // One write-watch asking for everything the submission refreshes
@@ -11934,6 +12033,14 @@ impl Host {
                 }
             });
         }
+        let t_steps = std::time::Instant::now();
+        PREP_STAGES[1].fetch_add(
+            (t_steps - t_ask)
+                .saturating_sub(settled - settled_before_ask)
+                .as_micros() as u64,
+            Ordering::Relaxed,
+        );
+        let settled_before_steps = settled;
         crate::vmcalls::set(crate::vmcalls::Phase::Refresh);
         let mut noted = PreludeNotes::default();
         // Where groups of `lists` end ([`Host::send_groups`]), and per run
@@ -12027,6 +12134,14 @@ impl Host {
                 lists.push(Some(behind));
             }
         }
+        let t_flush = std::time::Instant::now();
+        PREP_STAGES[2].fetch_add(
+            (t_flush - t_steps)
+                .saturating_sub(settled - settled_before_steps)
+                .as_micros() as u64,
+            Ordering::Relaxed,
+        );
+        let settled_before_flush = settled;
         crate::submitzones::to(crate::submitzones::Place::Flush);
         batch.flush();
         batch.refreshes.reuse();
@@ -12063,6 +12178,13 @@ impl Host {
         }
         // Textures of the title's events (`crate::texevents`): their copies
         // ahead of this submission's lists, then the slots the events wrote.
+        let t_tex = std::time::Instant::now();
+        PREP_STAGES[3].fetch_add(
+            (t_tex - t_flush)
+                .saturating_sub(settled - settled_before_flush)
+                .as_micros() as u64,
+            Ordering::Relaxed,
+        );
         crate::submitzones::to(crate::submitzones::Place::TextureSend);
         self.texture_send(this_submission);
         // Buffer objects (`crate::bufobj`, diagnostics): the lists that used
@@ -12100,6 +12222,8 @@ impl Host {
         crate::bufobj::check::sweep();
         // Taken buffers' and buffer objects' bytes
         // (`crate::shadow::owned_sends`): up ahead of everything.
+        let t_small = std::time::Instant::now();
+        PREP_STAGES[4].fetch_add((t_small - t_tex).as_micros() as u64, Ordering::Relaxed);
         crate::submitzones::to(crate::submitzones::Place::SmallSend);
         if crate::perf_flags::opt_copy_batch() {
             self.small_and_heap_send(this_submission, queue);
@@ -12134,6 +12258,8 @@ impl Host {
         // what the lists of this submission and later ones use, on the
         // graphics queue ahead of them.
         crate::sparse::send(self);
+        let t_card = std::time::Instant::now();
+        PREP_STAGES[5].fetch_add((t_card - t_small).as_micros() as u64, Ordering::Relaxed);
         crate::submitzones::to(crate::submitzones::Place::CardBefore);
         let back = declared_writes(runs);
         let card = self.card_before(runs, &back, flown);
@@ -12142,6 +12268,7 @@ impl Host {
         }
         self.sends_signal(&mut submitted, late);
         let prepared = std::time::Instant::now();
+        PREP_STAGES[6].fetch_add((prepared - t_card).as_micros() as u64, Ordering::Relaxed);
         // What the lists touch, kept with the flight for the other queue's
         // work while they may run; the lists behind the other queue's
         // flights they need. (Every signal of a host queue is made under the
@@ -12904,8 +13031,14 @@ impl HostList {
             let mut deferred = self.deferred();
             deferred.clear();
             for held in &self.held_lately {
-                held.store(0, Ordering::Relaxed);
+                held.clear();
             }
+        }
+        for c in &self.used_lately_copy {
+            c.store(0, Ordering::Relaxed);
+        }
+        for w in &self.used_lately_wanted {
+            w.store(0, Ordering::Relaxed);
         }
         #[cfg(feature = "diagnostics")]
         crate::texlevels::reset(std::ptr::from_ref(self) as usize);
@@ -12958,10 +13091,22 @@ impl HostList {
     #[cfg_attr(feature = "diagnostics", track_caller)]
     pub(crate) fn uses(&self, resource: crate::object::This, copy: &std::sync::Arc<crate::resource::HostTexture>, wanted: u32) -> bool {
         let legal = legal_for(copy.flags(), wanted);
-        if copy.rest().is_some() {
+        let copy_ptr = std::sync::Arc::as_ptr(copy) as usize;
+        let is_own = copy.rest().is_some();
+        let is_copyback = crate::copyback::writes(legal);
+        let slot = used_lately_slot(copy_ptr);
+        if !is_own
+            && !is_copyback
+            && wanted != 0
+            && self.used_lately_copy[slot].load(Ordering::Relaxed) == copy_ptr
+            && self.used_lately_wanted[slot].load(Ordering::Relaxed) == wanted
+        {
+            return false;
+        }
+        if is_own {
             self.own_use(copy, wanted);
         }
-        if crate::copyback::writes(legal) {
+        if is_copyback {
             self.deferred().wrote.entry(resource as usize).or_insert_with(|| copy.clone());
             // Diagnostics: a GPU writer of a texture whose lock writes go
             // into its host copy (`crate::texevents` `lock_written`).
@@ -12974,7 +13119,7 @@ impl HostList {
         let class = use_class(wanted);
         let (before, _new) = {
             let mut named = self.named.lock().unwrap_or_else(|e| e.into_inner());
-            let n = named.entry(std::sync::Arc::as_ptr(copy) as usize).or_insert_with(|| Named::of(copy));
+            let n = named.entry(copy_ptr).or_insert_with(|| Named::of(copy));
             let before = std::mem::replace(&mut n.last, class);
             if before != class {
                 n.seen = 0;
@@ -12982,6 +13127,12 @@ impl HostList {
             let new = n.seen & wanted != wanted || wanted == 0 && before != class;
             n.seen |= wanted;
             n.write |= write;
+            if !is_own && !is_copyback && wanted != 0 {
+                self.used_lately_copy[slot].store(copy_ptr, Ordering::Relaxed);
+                self.used_lately_wanted[slot].store(wanted, Ordering::Relaxed);
+            } else if self.used_lately_copy[slot].load(Ordering::Relaxed) == copy_ptr {
+                self.used_lately_wanted[slot].store(0, Ordering::Relaxed);
+            }
             (before, new)
         };
         // Diagnostics: what the title's barriers say of the texture where
@@ -14158,9 +14309,8 @@ impl HostList {
     /// and the heap pass ask at their every use).
     pub(crate) fn hold_copy(&self, shadow: &std::sync::Arc<crate::shadow::Shadow>) -> bool {
         let copy = std::sync::Arc::as_ptr(shadow) as usize;
-        // (A copy is its own line of memory at least: the bits above 6.)
-        let lately = &self.held_lately[(copy >> 6) % HELD_LATELY];
-        let first = if lately.load(Ordering::Relaxed) == copy {
+        let lately = &self.held_lately[held_lately_set(copy)];
+        let first = if lately.contains(copy) {
             false
         } else {
             let mut deferred = self.deferred();
@@ -14171,7 +14321,7 @@ impl HostList {
                 }
                 std::collections::hash_map::Entry::Occupied(_) => false,
             };
-            lately.store(copy, Ordering::Relaxed);
+            lately.remember(copy);
             first
         };
         #[cfg(feature = "diagnostics")]
@@ -15811,7 +15961,9 @@ impl Meter {
     /// to be tested without depending on how long the test machine takes.
     fn frame_at(&mut self, hwnd: HWND, now: std::time::Instant) {
         if let Some(before) = self.presented.replace(now) {
-            self.intervals.push((now - before).as_micros().min(u128::from(u32::MAX)) as u32);
+            let dt_us = (now - before).as_micros().min(u128::from(u32::MAX)) as u32;
+            self.intervals.push(dt_us);
+            crate::draw::update_adaptive_vrs(dt_us);
         }
         #[cfg(feature = "diagnostics")]
         tracing::trace!(target: "larp_gpu::frame", token = crate::frame::current(), "present: counted");
@@ -16111,8 +16263,16 @@ impl Meter {
                 du3 = crate::resource::DEPTH_UNORDERED[3].load(Ordering::Relaxed),
             );
             // Of every second since the last line, not the last one alone.
+            let headline_frames = self.headline.frames.max(1.0);
             let (fps, ms, [cpu, gpu, copy_ms, copy_mb, back_ms, back_mb, draws, dropped, indirect], busy) =
                 std::mem::take(&mut self.headline).figures();
+            let stages = PREP_STAGES.each_ref().map(|s| s.swap(0, Ordering::Relaxed) as f64 / 1000.0 / headline_frames);
+            if cpu >= 3.0 {
+                tracing::info!(
+                    "  prep breakdown (ms/frame): begin={:.2} ask={:.2} steps={:.2} flush={:.2} tex={:.2} small={:.2} card={:.2}",
+                    stages[0], stages[1], stages[2], stages[3], stages[4], stages[5], stages[6]
+                );
+            }
             tracing::info!(
                 "{fps:.1} fps, {ms:.1} ms/frame ({cpu:.1} ms preparing: copies {copy_ms:.1} ms {copy_mb:.1} MB; {gpu:.1} ms \
                  on the GPU; {back_ms:.1} ms copying back {back_mb:.1} MB), {draws:.0} draws/frame; dropped per frame: \
@@ -16132,14 +16292,14 @@ impl Meter {
             let busy_str = busy.map_or_else(|| "n/a".to_owned(), |b| format!("{b:.0}%"));
             let rt_str = if crate::rt::is_enabled() { "on" } else { "off" };
             let low_vram_mode = std::env::var("LARP_LOW_VRAM").unwrap_or_else(|_| "default".to_owned());
-            let dynamic_scale = crate::dynres::observe(ms as f32, 16.7, busy.map(|b| b as f32));
+            let target_ms = crate::dynres::target_frame_ms();
+            let dynamic_scale = crate::dynres::observe(ms as f32, target_ms, busy.map(|b| b as f32));
             let generated_fps = fps * crate::dlssfg::generated_each() as f64;
             let tele = format!(
                 "fps={fps:.1} fps_rendered={fps:.1} fps_generated={generated_fps:.1} dynres={dynamic_scale:.2} frametime_ms={ms:.1} cpu_prep_ms={cpu:.1} draws={draws:.0} gpu_busy={busy_str} rt={rt_str} mode={low_vram_mode} bottleneck={bottleneck}"
             );
             larp_core::runinfo::set("telemetry", &tele);
             tracing::info!("[TELEMETRY] {tele}");
-            let target_ms = 16.7;
             crate::governor::observe_frametime(ms as f32, target_ms);
             let _ = std::io::Write::flush(&mut std::io::stdout());
             if let Some(groups) = host_if_initialized().and_then(|h| h.video_memory_groups()) {
@@ -18880,6 +19040,26 @@ impl Host {
             .is_some_and(|d| d.VendorId == 0x1002)
     }
 
+    /// Whether the host GPU is a pre-RDNA 4 AMD Radeon (RX 6000 RDNA 2 / RX 7000 RDNA 3)
+    /// without native FP8/WMMA FSR 4 hardware, where FSR 3.1 runs ~3× faster.
+    pub(crate) fn is_amd_pre_rdna4(&self) -> bool {
+        self.adapter
+            .as_ref()
+            .and_then(|a| unsafe { a.GetDesc1() }.ok())
+            .is_some_and(|d| {
+                if d.VendorId != 0x1002 {
+                    return false;
+                }
+                // RDNA 4 (Navi 44 / Navi 48: RX 9060 / 9070) PCI device IDs 0x7550..=0x759F
+                if (0x7550..=0x759F).contains(&d.DeviceId) {
+                    return false;
+                }
+                let end = d.Description.iter().position(|&c| c == 0).unwrap_or(d.Description.len());
+                let name = String::from_utf16_lossy(&d.Description[..end]).to_ascii_uppercase();
+                !(name.contains("RX 9") || name.contains("9070") || name.contains("9060") || name.contains("RDNA 4"))
+            })
+    }
+
     /// Whether the host device reports a Unified Memory Architecture
     /// (APU / integrated GPU), as resolved at creation ([`detect_uma`]:
     /// architecture query, `LARP_UMA` override, Wine DXGI heuristic).
@@ -20776,7 +20956,9 @@ pub(crate) mod pix_test_support {
             list,
             list7,
             deferred: Mutex::default(),
-            held_lately: std::array::from_fn(|_| std::sync::atomic::AtomicUsize::new(0)),
+            held_lately: std::array::from_fn(|_| HeldSet::default()),
+            used_lately_copy: Default::default(),
+            used_lately_wanted: Default::default(),
             scratch: Mutex::default(),
             named: Mutex::default(),
             entries: Mutex::default(),

@@ -748,7 +748,7 @@ fn work(scheduler: &'static Scheduler) {
     }
 }
 
-/// `LARP_DSTORAGE_YIELD_MS=N` (unset or 0: off; 20 at most): after each read,
+/// `LARP_DSTORAGE_YIELD_MS=N` (default: 4 ms; 0 disables; 20 at most): after each read,
 /// a decompression worker yields (in 0.25 ms steps, at most N ms) while a
 /// title thread is actively submitting GPU command lists, preventing streaming
 /// decompression from preempting frame pacing on 6C/12T CPUs (vodka-rdna 62b88d0 /
@@ -768,7 +768,10 @@ fn yield_cap_ms() -> u64 {
 }
 
 fn yield_ms_for(asked: Option<&str>) -> u64 {
-    asked.and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0).min(20)
+    match asked {
+        None => 4,
+        Some(v) => v.trim().parse::<u64>().unwrap_or(0).min(20),
+    }
 }
 
 fn yield_to_translators() {
@@ -2341,8 +2344,9 @@ mod queue_tests {
     }
 
     #[test]
-    fn yield_switch_is_off_by_default_and_capped() {
-        assert_eq!(yield_ms_for(None), 0);
+    fn yield_switch_defaults_to_4ms_and_is_capped() {
+        assert_eq!(yield_ms_for(None), 4);
+        assert_eq!(yield_ms_for(Some("0")), 0);
         assert_eq!(yield_ms_for(Some("no")), 0);
         assert_eq!(yield_ms_for(Some(" 4 ")), 4);
         assert_eq!(yield_ms_for(Some("500")), 20);

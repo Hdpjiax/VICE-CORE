@@ -55,6 +55,14 @@ pub enum Target {
     TextureDetail,
     /// Secondary prop/ped/vehicle LOD scale vector (`0x0A15E204..0x0A15E20C`, Ghidra 12.2).
     PropLodScale,
+    /// Host BVH `PREFER_FAST_TRACE` promotion (`larp_gpu::rt`): 0 auto (all on AMD, tlas on NVIDIA), 1 all, 2 tlas, 3 off.
+    RtFastTrace,
+    /// FidelityFX FSR upscaler version (`larp_gpu::fsr`): 0 auto (3.1 on RDNA 2/3, newest on RDNA 4), 1 = 3.1, 2 = 4.1.
+    FsrVersion,
+    /// Hardware Variable Rate Shading (`larp_gpu::draw`): 0 auto (Smart Adaptive 1x1->2x1->2x2), 1 off, 2 1x2, 3 2x1, 4 2x2.
+    HostVrs,
+    /// Dynamic Resolution Scaling (`larp_gpu::dynres`): 0 off, 1 auto (82-100%), 2 aggressive (70-100%).
+    DynamicResolution,
     /// Opt-in NVAPI CPU-Visible VRAM (CVV) for NVIDIA GPUs with Resizable BAR /
     /// expanded BAR1 (> 256 MiB) when D3D12 `GPU_UPLOAD` is unavailable: 0 off, 1 on.
     NvapiCvv,
@@ -97,6 +105,10 @@ impl Target {
             Target::FirstPerson => Some("off"),
             Target::CrowdDensity | Target::TrafficDensity => Some("100%"),
             Target::PropLodScale => Some("1.0"),
+            Target::RtFastTrace => Some("auto"),
+            Target::FsrVersion => Some("auto"),
+            Target::HostVrs => Some("off"),
+            Target::DynamicResolution => Some("auto"),
         }
     }
 
@@ -121,7 +133,11 @@ impl Target {
             | Target::Language
             | Target::CrowdDensity
             | Target::TrafficDensity
-            | Target::PropLodScale => false,
+            | Target::PropLodScale
+            | Target::RtFastTrace
+            | Target::FsrVersion
+            | Target::HostVrs
+            | Target::DynamicResolution => false,
         }
     }
 }
@@ -197,6 +213,18 @@ pub struct Setting {
     /// An environment variable that sets the same thing and wins over
     /// the file.
     pub env: Option<&'static str>,
+}
+
+impl Setting {
+    /// Whether this option is hidden from UI menus and only configurable via `settings.ini`.
+    pub const fn ini_only(&self) -> bool {
+        false
+    }
+
+    /// Whether this option is configured by the launcher's own launch row (`resolution`).
+    pub const fn at_launch(&self) -> bool {
+        matches!(self.target, Target::OutputSize { .. })
+    }
 }
 
 const fn c(text: &'static str, value: f64) -> Choice {
@@ -665,6 +693,46 @@ pub const SETTINGS: &[Setting] = &[
     untested("people_texture_limit", "People texture limit", "Highest texture quality of people.", 0x57c, Kind::I32, QUALITY, When::Now),
     untested("people_props_texture_limit", "People props texture limit", "Highest texture quality of people's props.", 0x580, Kind::I32, QUALITY, When::Now),
     untested("pom_quality", "Parallax occlusion quality", "Quality of parallax occlusion mapping.", 0x584, Kind::I32, QUALITY, When::Now),
+    Setting {
+        key: "dynamic_resolution",
+        page: Page::Picture,
+        label: "Dynamic resolution (DRS)",
+        about: "Console-grade dynamic upscaler input resolution for FSR, XeSS and DLSS. Smoothly scales down only when GPU is >=85% busy above target frame time, then recovers automatically. HUD always stays native.",
+        target: Target::DynamicResolution,
+        choices: &[c("auto", 1.0), c("aggressive", 2.0), c("off", 0.0)],
+        when: When::Now,
+        env: Some("LARP_DYNRES"),
+    },
+    Setting {
+        key: "host_vrs",
+        page: Page::Picture,
+        label: "Adaptive Hardware VRS",
+        about: "Optional Hardware Variable Rate Shading on 3D world geometry (HUD/UI always stays crisp 1x1). Off by default for maximum image sharpness; Auto engages 2x1/2x2 only when frametime exceeds 33.3 ms.",
+        target: Target::HostVrs,
+        choices: &[c("off", 1.0), c("auto", 0.0), c("1x2", 2.0), c("2x1", 3.0), c("2x2", 4.0)],
+        when: When::Now,
+        env: Some("LARP_VRS"),
+    },
+    Setting {
+        key: "fsr_version",
+        page: Page::Picture,
+        label: "FSR version",
+        about: "FidelityFX FSR upscaler version. Auto selects fast FSR 3.1 on AMD RDNA 2/3 (RX 6000/7000) and FSR 4.1 on RDNA 4 (RX 9000).",
+        target: Target::FsrVersion,
+        choices: &[c("auto", 0.0), c("3.1", 1.0), c("4.1", 2.0)],
+        when: When::Reset,
+        env: Some("LARP_FSR_VERSION"),
+    },
+    Setting {
+        key: "rt_fast_trace",
+        page: Page::Picture,
+        label: "RT Fast Trace (BVH)",
+        about: "Promotes BVH builds to PREFER_FAST_TRACE for faster ray tracing. Auto uses all (TLAS + static BLAS) on AMD RDNA and TLAS-only on NVIDIA.",
+        target: Target::RtFastTrace,
+        choices: &[c("auto", 0.0), c("all", 1.0), c("tlas", 2.0), c("off", 3.0)],
+        when: When::Now,
+        env: Some("LARP_RT_FAST_TRACE"),
+    },
     untested("rt_directional_shadows", "Ray-traced sun shadows", "Ray-traced shadows of the sun.", 0x588, Kind::I32, QUALITY, When::Now),
     untested("rt_local_shadows", "Ray-traced local shadows", "Ray-traced shadows of local lights.", 0x58c, Kind::I32, QUALITY, When::Now),
     untested("rt_lod_light_shadows", "Ray-traced distant lights", "Ray-traced shadows of distant lights.", 0x590, Kind::Bool, SWITCH, When::Now),

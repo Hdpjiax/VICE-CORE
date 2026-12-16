@@ -2747,6 +2747,89 @@ fn describe(g: u64, stand_in: u64) -> Result<Described, Refusal> {
     Ok(Described { desc, index_format, vertex_format, transform, indices, vertices, ib, vb, stride, swap })
 }
 
+/// Keep the traversal preference consistent between sizing, builds and updates.
+/// Default promotes TLAS (`top`) only (`LARP_RT_FAST_TRACE=1`): forcing
+/// `PREFER_FAST_TRACE` on static BLASes inflates their size by ~1.47x on
+/// NVIDIA and can cause pool-slot refusals. Set `LARP_RT_FAST_TRACE=all` to
+/// also promote static BLASes, or `0`/`off` to disable.
+/// Runtime setting from `settings.ini` / F10 (`0=auto`, `1=all`, `2=tlas`, `3=off`).
+/// `LARP_RT_FAST_TRACE` env var overrides this when explicitly set.
+static FAST_TRACE_SETTING: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn set_fast_trace_mode(mode: u8) {
+    FAST_TRACE_SETTING.store(mode.min(3), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn fast_trace_status() -> String {
+    let mode = resolved_fast_trace_mode();
+    match mode {
+        FastTraceMode::Off => "off (default build flags)".to_owned(),
+        FastTraceMode::TlasOnly => "tlas (TLAS fast-trace)".to_owned(),
+        FastTraceMode::All => "all (TLAS + static BLAS fast-trace)".to_owned(),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FastTraceMode {
+    Off,
+    TlasOnly,
+    All,
+}
+
+fn resolved_fast_trace_mode() -> FastTraceMode {
+    if let Ok(v) = std::env::var("LARP_RT_FAST_TRACE") {
+        let lower = v.trim().to_ascii_lowercase();
+        if !lower.is_empty() && lower != "auto" {
+            return match lower.as_str() {
+                "0" | "off" | "false" | "no" => FastTraceMode::Off,
+                "tlas" => FastTraceMode::TlasOnly,
+                "all" | "blas" | "1" | "on" => FastTraceMode::All,
+                _ => FastTraceMode::TlasOnly,
+            };
+        }
+    }
+    match FAST_TRACE_SETTING.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => FastTraceMode::All,
+        2 => FastTraceMode::TlasOnly,
+        3 => FastTraceMode::Off,
+        _ => {
+            if crate::host::host_if_initialized().is_some_and(|h| h.is_amd()) {
+                FastTraceMode::All
+            } else {
+                FastTraceMode::TlasOnly
+            }
+        }
+    }
+}
+
+fn fast_trace_flags(top: bool, flags: u32) -> u32 {
+    static LOGGED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    let mode = resolved_fast_trace_mode();
+    LOGGED.get_or_init(|| {
+        tracing::info!(
+            mode = match mode {
+                FastTraceMode::Off => "off",
+                FastTraceMode::TlasOnly => "tlas",
+                FastTraceMode::All => "all",
+            },
+            "host ray tracing: fast-trace BVH promotion (LARP_RT_FAST_TRACE / rt_fast_trace)"
+        );
+    });
+    let allow_update = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE.0 as u32;
+    let promote = match mode {
+        FastTraceMode::Off => false,
+        FastTraceMode::TlasOnly => top,
+        FastTraceMode::All => top || (flags & allow_update) == 0,
+    };
+    if promote {
+        let fast_build = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD.0 as u32;
+        let fast_trace = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE.0 as u32;
+        (flags & !fast_build) | fast_trace
+    } else {
+        flags
+    }
+}
+
 /// D3D12 inputs of a structure: `count` instances at `instances` for a top level, `geometries`
 /// for a bottom level. The prebuild and the build make theirs here.
 fn host_inputs(
@@ -2762,7 +2845,7 @@ fn host_inputs(
         } else {
             D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL
         },
-        Flags: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS(flags as i32),
+        Flags: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS(fast_trace_flags(top, flags) as i32),
         NumDescs: if top { count } else { geometries.len() as u32 },
         DescsLayout: D3D12_ELEMENTS_LAYOUT_ARRAY,
         Anonymous: if top {

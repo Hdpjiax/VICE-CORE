@@ -16,6 +16,9 @@
 //! `present` (swap chain).
 
 mod submitzones;
+mod submitahead;
+mod cullfirst;
+mod detile_gpu;
 pub mod framewaits;
 #[cfg(feature = "aftermath")]
 mod aftermath;
@@ -83,7 +86,7 @@ mod copystat;
 pub use copystat::Counting;
 pub mod descriptor;
 pub mod device;
-mod draw;
+pub mod draw;
 mod perf_flags;
 pub mod dxgi;
 pub mod fence;
@@ -115,7 +118,7 @@ mod residency;
 pub mod resource;
 pub mod root;
 pub mod rootsize;
-mod rt;
+pub mod rt;
 mod sampler;
 pub mod shader_cache;
 pub mod shader_replace;

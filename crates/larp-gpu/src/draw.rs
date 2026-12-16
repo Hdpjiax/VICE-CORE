@@ -572,19 +572,22 @@ impl Asker {
 /// Slots of a [`Memo`].
 const MEMO_SLOTS: usize = 64;
 
-/// The host copies `crate::shadow::find` gave a list's draws, by (address,
-/// length), one per slot by a hash of the two (a later answer takes the
-/// slot); bytes of the fed heap are answered ahead of it ([`Memo::find`]). An answer stands while no change was told
+/// Hot MRU buffer-span cache slots per command list so draws at varying offsets
+/// inside the same vertex/index/CBV/indirect buffer hit in ~3 ns without touching
+/// `shadow::BUFFERS`.
+const MEMO_RANGES: usize = 16;
+
+/// The host copies `crate::shadow::find` gave a list's draws, by span
+/// ([`Memo::range_bounds`]/[`Memo::range_shadows`]) and by exact `(address,
+/// length)` ([`Memo::slots`]); bytes of the fed heap are answered ahead of both
+/// ([`Memo::find_ref`]). An answer stands while no change was told
 /// (`crate::descriptor::stage::seq`: every change of what `find` answers
 /// for an address is told, `crate::shadow`), in the frame it was given in.
-/// Emptied when the count moves or the frame changes (at the next ask), and
-/// when the list's tables are done or its state cleared: it holds copies no
-/// longer than the list's own refreshes do, and never keeps a window of
-/// memory outside buffers from being let go once its list has run
-/// (`crate::shadow::let_go_idle` lets one go only when nothing else holds
-/// it).
 #[derive(Default)]
 struct Memo {
+    range_bounds: [(u64, u64, u64); MEMO_RANGES],
+    range_shadows: [Option<std::sync::Arc<crate::shadow::Shadow>>; MEMO_RANGES],
+    range_count: usize,
     slots: Vec<Option<(u64, u64, std::sync::Arc<crate::shadow::Shadow>)>>,
     /// Slots that hold an answer.
     filled: usize,
@@ -595,6 +598,12 @@ struct Memo {
 
 impl Memo {
     fn clear(&mut self) {
+        if self.range_count > 0 {
+            for s in &mut self.range_shadows[..self.range_count] {
+                *s = None;
+            }
+            self.range_count = 0;
+        }
         if self.filled > 0 {
             self.slots.iter_mut().for_each(|s| *s = None);
             self.filled = 0;
@@ -602,16 +611,13 @@ impl Memo {
     }
 
     /// The copy `crate::shadow::find(address, len)` gives now: kept, or
-    /// found and kept.
+    /// found and kept, borrowed without cloning the `Arc`.
     #[track_caller]
-    fn find(&mut self, address: u64, len: u64, asker: Asker) -> Option<std::sync::Arc<crate::shadow::Shadow>> {
+    fn find_ref(&mut self, address: u64, len: u64, asker: Asker) -> Option<&std::sync::Arc<crate::shadow::Shadow>> {
         #[cfg(feature = "diagnostics")]
         use crate::descriptor::host::drawstat;
         #[cfg(not(feature = "diagnostics"))]
         let _ = asker;
-        // Bytes of the fed heap: its one copy, which every title buffer in
-        // the heap answers with and no change replaces
-        // (`crate::descriptor::host::fed_bytes`): no lookup, nothing kept.
         if let Some(fed) = crate::heapfeed::copy_holding(address, len) {
             #[cfg(feature = "diagnostics")]
             {
@@ -629,15 +635,47 @@ impl Memo {
                     fresh.as_ref().map(|f| (f, address, len)),
                 );
             }
-            return Some(fed.clone());
+            return Some(fed);
         }
-        // Before the find: a change it does not see moves the count after.
+        let end = address.checked_add(len.max(1))?;
         let seq = crate::descriptor::stage::seq();
         let frame = crate::frame::current();
         if seq != self.seq || frame != self.frame {
             self.clear();
             self.seq = seq;
             self.frame = frame;
+        }
+        let rc = self.range_count;
+        let mut hit_idx = None;
+        for (idx, &(from, until, entry_end)) in self.range_bounds[..rc].iter().enumerate() {
+            if from <= address && address < until && end <= entry_end {
+                hit_idx = Some(idx);
+                break;
+            }
+        }
+        if let Some(idx) = hit_idx {
+            if idx != 0 {
+                self.range_bounds.swap(0, idx);
+                self.range_shadows.swap(0, idx);
+            }
+            let shadow = self.range_shadows[0].as_ref().unwrap();
+            #[cfg(feature = "diagnostics")]
+            {
+                drawstat::add(drawstat::RESOLVED_MEMO, 1);
+                let fresh = crate::shadow::find(address, len);
+                resolved_check::compare(
+                    asker.words(),
+                    "the draw state's memo",
+                    address,
+                    len,
+                    self.seq,
+                    None,
+                    Some((shadow, address, len)),
+                    fresh.as_ref().map(|f| (f, address, len)),
+                );
+            }
+            shadow.used_again();
+            return self.range_shadows[0].as_ref();
         }
         if self.slots.is_empty() {
             self.slots.resize_with(MEMO_SLOTS, || None);
@@ -664,7 +702,7 @@ impl Memo {
                 );
             }
             shadow.used_again();
-            return Some(shadow.clone());
+            return self.slots[i].as_ref().map(|(_, _, s)| s);
         }
         #[cfg(feature = "diagnostics")]
         drawstat::add(
@@ -674,14 +712,32 @@ impl Memo {
             },
             1,
         );
-        let found = crate::shadow::find(address, len);
-        if let Some(shadow) = &found {
-            if self.slots[i].is_none() {
-                self.filled += 1;
+        let (found, from, until, entry_end) = crate::shadow::find_with_span(address, len)?;
+        if until > address.saturating_add(1) {
+            let limit = self.range_count.min(MEMO_RANGES - 1);
+            if self.range_count < MEMO_RANGES {
+                self.range_count += 1;
             }
-            self.slots[i] = Some((address, len, shadow.clone()));
+            for j in (1..=limit).rev() {
+                self.range_bounds[j] = self.range_bounds[j - 1];
+                self.range_shadows.swap(j - 1, j);
+            }
+            self.range_bounds[0] = (from, until, entry_end);
+            self.range_shadows[0] = Some(found);
+            return self.range_shadows[0].as_ref();
         }
-        found
+        if self.slots[i].is_none() {
+            self.filled += 1;
+        }
+        self.slots[i] = Some((address, len, found));
+        self.slots[i].as_ref().map(|(_, _, s)| s)
+    }
+
+    /// The copy `crate::shadow::find(address, len)` gives now: kept, or
+    /// found and kept.
+    #[track_caller]
+    fn find(&mut self, address: u64, len: u64, asker: Asker) -> Option<std::sync::Arc<crate::shadow::Shadow>> {
+        self.find_ref(address, len, asker).cloned()
     }
 }
 
@@ -8112,34 +8168,152 @@ fn map_hud_scissors_into(
     }));
 }
 
-/// Host-side Hardware Variable Rate Shading (`LARP_VRS=off|1x2|2x1|2x2`):
+/// Runtime Host VRS mode from `settings.ini` / F10:
+/// `0 = auto` (Smart Adaptive VRS: 1x1 -> 2x1 -> 2x2 based on GPU frametime),
+/// `1 = off` (1x1 always), `2 = 1x2`, `3 = 2x1`, `4 = 2x2`.
+/// Explicit `LARP_VRS` env var overrides when set.
+static VRS_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+/// Current adaptive VRS rate code (`0 = 1x1`, `4 = 2x1`, `5 = 2x2`), updated once per frame.
+static ADAPTIVE_VRS_CODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn set_host_vrs_mode(mode: u8) {
+    VRS_MODE.store(mode.min(4), Ordering::Relaxed);
+}
+
+pub fn host_vrs_status() -> String {
+    if !crate::host::host_if_initialized().is_some_and(|h| h.vrs_supported()) {
+        return "unsupported by GPU".to_owned();
+    }
+    let label = |code: u8| match code {
+        1 => "1x2",
+        4 => "2x1",
+        5 => "2x2",
+        _ => "1x1",
+    };
+    let active = resolved_host_vrs_code();
+    match VRS_MODE.load(Ordering::Relaxed) {
+        0 => format!("auto (active: {})", label(active)),
+        1 => "off (1x1)".to_owned(),
+        _ => format!("fixed {}", label(active)),
+    }
+}
+
+/// Updates the Smart Adaptive Hardware VRS level from the latest presented frame
+/// interval (`frame_us` in microseconds). Uses an EMA + hysteresis so VRS stays
+/// at crisp `1x1` whenever the GPU has headroom and smoothly engages `2x1` / `2x2`
+/// on 3D world geometry (keeping HUD/UI at `1x1`) whenever frametime exceeds 33.3 ms.
+pub(crate) fn update_adaptive_vrs(frame_us: u32) {
+    use std::sync::Mutex;
+    struct State {
+        ema_ms: f32,
+        level: u8, // 0 = 1x1, 1 = 2x1, 2 = 2x2
+        above_streak: u8,
+        below_streak: u8,
+    }
+    static STATE: Mutex<State> = Mutex::new(State {
+        ema_ms: 33.3,
+        level: 0,
+        above_streak: 0,
+        below_streak: 0,
+    });
+    let ms = (frame_us as f32 / 1000.0).clamp(5.0, 120.0);
+    let Ok(mut s) = STATE.try_lock() else { return };
+    s.ema_ms = s.ema_ms * 0.82 + ms * 0.18;
+    let next = match s.level {
+        0 => {
+            if s.ema_ms > 34.2 {
+                s.above_streak = s.above_streak.saturating_add(1);
+                s.below_streak = 0;
+                if s.above_streak >= 8 { 1 } else { 0 }
+            } else {
+                s.above_streak = 0;
+                0
+            }
+        }
+        1 => {
+            if s.ema_ms > 37.5 {
+                s.above_streak = s.above_streak.saturating_add(1);
+                s.below_streak = 0;
+                if s.above_streak >= 10 { 2 } else { 1 }
+            } else if s.ema_ms < 29.8 {
+                s.below_streak = s.below_streak.saturating_add(1);
+                s.above_streak = 0;
+                if s.below_streak >= 30 { 0 } else { 1 }
+            } else {
+                s.above_streak = 0;
+                s.below_streak = 0;
+                1
+            }
+        }
+        _ => {
+            if s.ema_ms < 31.2 {
+                s.below_streak = s.below_streak.saturating_add(1);
+                s.above_streak = 0;
+                if s.below_streak >= 20 { 1 } else { 2 }
+            } else {
+                s.below_streak = 0;
+                2
+            }
+        }
+    };
+    if next != s.level {
+        s.level = next;
+        s.above_streak = 0;
+        s.below_streak = 0;
+        let code = match next {
+            1 => 4u8, // 2x1
+            2 => 5u8, // 2x2
+            _ => 0u8, // 1x1
+        };
+        ADAPTIVE_VRS_CODE.store(code, Ordering::Relaxed);
+        tracing::info!(
+            ema_ms = format_args!("{:.1}", s.ema_ms),
+            rate = match code { 4 => "2x1", 5 => "2x2", _ => "1x1" },
+            "host VRS (auto): adaptive hardware shading rate changed"
+        );
+    }
+}
+
+fn resolved_host_vrs_code() -> u8 {
+    static ENV_OVERRIDE: std::sync::OnceLock<Option<u8>> = std::sync::OnceLock::new();
+    if let Some(code) = *ENV_OVERRIDE.get_or_init(|| {
+        let val = std::env::var("LARP_VRS").ok()?;
+        let lower = val.trim().to_ascii_lowercase();
+        if lower.is_empty() || lower == "auto" {
+            return None;
+        }
+        let c = match lower.as_str() {
+            "1x2" => 1u8,
+            "2x1" => 4u8,
+            "2x2" | "on" | "1" => 5u8,
+            _ => 0u8,
+        };
+        tracing::info!(mode = %val, "host VRS: fixed hardware Variable Rate Shading (LARP_VRS)");
+        Some(c)
+    }) {
+        return code;
+    }
+    match VRS_MODE.load(Ordering::Relaxed) {
+        0 => ADAPTIVE_VRS_CODE.load(Ordering::Relaxed),
+        2 => 1, // 1x2
+        3 => 4, // 2x1
+        4 => 5, // 2x2
+        _ => 0, // off (1x1)
+    }
+}
+
+/// Host-side Hardware Variable Rate Shading (`host_vrs` / `LARP_VRS=auto|off|1x2|2x1|2x2`):
 /// coarsens pixel shading rate on 3D world geometry draws while keeping HUD/UI/2D at 1x1.
 fn apply_host_vrs(list: &HostList, world_3d: bool) {
     use windows::Win32::Graphics::Direct3D12::{
         D3D12_SHADING_RATE, D3D12_SHADING_RATE_1X1, D3D12_SHADING_RATE_1X2,
         D3D12_SHADING_RATE_2X1, D3D12_SHADING_RATE_2X2,
     };
-    static CONFIGURED_RATE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-    let cfg = *CONFIGURED_RATE.get_or_init(|| {
-        let supported = crate::host::host().is_some_and(|h| h.vrs_supported());
-        if !supported {
-            return 0;
-        }
-        let val = std::env::var("LARP_VRS").unwrap_or_default();
-        let code = match val.trim().to_ascii_lowercase().as_str() {
-            "1x2" => 1u8,
-            "2x1" => 4u8,
-            "2x2" | "on" | "1" => 5u8,
-            _ => 0u8,
-        };
-        if code != 0 {
-            tracing::info!(mode = %val, "host VRS: hardware Variable Rate Shading active for 3D geometry");
-        }
-        code
-    });
-    if cfg == 0 {
+    static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*SUPPORTED.get_or_init(|| crate::host::host().is_some_and(|h| h.vrs_supported())) {
         return;
     }
+    let cfg = resolved_host_vrs_code();
     let want_code = if world_3d { cfg } else { 0 };
     if list.vrs_rate.load(Ordering::Relaxed) == want_code {
         return;

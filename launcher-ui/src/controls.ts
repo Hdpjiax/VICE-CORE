@@ -487,19 +487,22 @@ export const postfxFields: string[] = [
   'heat_haze',
 ]
 
-/** World detail & population: lower to cut CPU load in the city (applied live). */
-export const worldFields: string[] = ['draw_scale', 'crowd_density', 'traffic_density']
+/** World detail & population: lower to cut CPU/BVH load in the city (applied live). */
+export const worldFields: string[] = ['prop_lod_scale', 'crowd_density', 'traffic_density']
 
 /** Dedicated Upscaling & Frame Gen tab fields. */
 export const upscalingTabFields: string[] = [
   'upscaler',
+  'fsr_version',
   'upscaler_mode',
-  'ray_reconstruction',
+  'dynamic_resolution',
   'upscaler_sharpening',
+  'host_vrs',
   'frame_generation',
   'frame_generator',
   'useMfgUnlocker',
   'reflex',
+  'antilag2',
 ]
 
 /** Game & everyday paths tab (launch preference + core user directories). */
@@ -512,6 +515,7 @@ export const advancedEngineFields: string[] = [
   'dlssInt8',
   'upscaler_sharpener',
   'rt',
+  'rt_fast_trace',
   'asyncCompute',
   'prepareMode',
   'lazyPipelines',
@@ -603,17 +607,15 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
     { value: 'off', label: 'Game Default (TAAU)' },
     { value: 'dlss', label: 'DLSS' },
     { value: 'fsr', label: 'FSR' },
-    { value: 'xess', label: 'XeSS' },
-  ],
-  upscaler_sharpener: [
-    { value: 'default', label: 'RCAS', matches: ['default', 'rcas'] },
-    { value: 'cas', label: 'CAS' },
+    { value: 'dittosr', label: 'DittoSR' },
   ],
   frame_generation: [
     { value: 'default', label: 'Off', matches: ['default', 'off'] },
     { value: '2x', label: '2×' },
     { value: '3x', label: '3×' },
     { value: '4x', label: '4×' },
+    { value: '5x', label: '5×' },
+    { value: '6x', label: '6×' },
   ],
   frame_generator: [
     { value: 'default', label: 'Auto' },
@@ -621,12 +623,18 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
     { value: 'fsr', label: 'FSR' },
     { value: 'xess', label: 'XeSS' },
     { value: 'mvfg', label: 'VICE-FG' },
+    { value: 'ditto', label: 'DittoSR' },
   ],
   reflex: [
     { value: 'default', label: 'Auto' },
     { value: 'off', label: 'Off' },
     { value: 'on', label: 'On' },
     { value: 'boost', label: 'Boost' },
+  ],
+  antilag2: [
+    { value: 'default', label: 'Auto' },
+    { value: 'off', label: 'Off' },
+    { value: 'on', label: 'On' },
   ],
   texture_detail: [
     { value: 'default', label: 'Full', matches: ['default', 'full'] },

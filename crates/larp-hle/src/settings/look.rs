@@ -2512,7 +2512,7 @@ fn paint(v: &View, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
                 c.stroke_rounded_fast(ax0, ay0, ax0 + aw, ay1, geo.s(10.0), geo.s(1.3), PINK, 0.90);
                 c.text(ax0 + geo.s(11.0), (ay0 + ay1) * 0.5, auth, af, WHITE);
             }
-            c.text(geo.x(42.0), geo.y(86.0), "Ajustes del motor  ·  VICE-CORE v2.0.4", (BODY_FACE, geo.px(18.0), 400), DIM);
+            c.text(geo.x(42.0), geo.y(86.0), "Ajustes del motor  ·  VICE-CORE v3.0.0", (BODY_FACE, geo.px(18.0), 400), DIM);
 
             // Top-Right: Resolution pill + clickable '×' close button
             {

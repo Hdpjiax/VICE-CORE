@@ -535,7 +535,6 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     child
         .env("LARP_RT", rt_val)
         .env("LARP_RT_FAST_TRACE", "1")
-        .env("VICE_RT_UPDATE_DIV", "2")
         .env(
             "LARP_SUBRENDER_WORKERS",
             launch.subrender_workers.clamp(1, 6).to_string(),
@@ -555,24 +554,18 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         .env("LARP_AUDIO_LOCK", "1")
         .env("LARP_FORCE_STEREO", "1")
         .env("LARP_FSR_FG_PROXY", "1")
-        .env("LARP_FG_HUDLESS", "1")
+        .env("LARP_FG_HUDLESS", "0")
         .env("LARP_HEAP_FIRST_LANE", "0")
-        .env("LARP_DYNRES", "0")
         .env("LARP_KEEP_WORLD_LOAD", "1")
         .env("LARP_PIPELINE_WAIT_MS", "8")
         .env("LARP_PRELOAD_THREADS", "2")
         .env("LARP_CORES", "free")
         .env("LARP_KEEP_GAME_TAA", "0")
-        .env("LARP_ANTILAG2", "0")
-        .env("LARP_VRS", "off")
-        .env("LARP_DS_HAPTICS", "0")
         .env("LARP_HOST_RAM_FLOOR_MB", "1024");
     let is_series_s = launch.console.eq_ignore_ascii_case("series-s");
-    // Only cap texture dimension on Series S; leave unset on Series X (12 GB GPUs)
-    // so full-resolution textures stream without artificial capping.
-    if is_series_s {
-        child.env("LARP_MAX_TEX_DIM", "1024");
-    }
+    // Do not artificially cap texture resolution (`LARP_MAX_TEX_DIM`) on Series S;
+    // the card memory budget / keptMipsMb manages VRAM cleanly without blurring textures.
+    let _ = is_series_s;
     if launch.card_budget.is_none() {
         child.env("LARP_PACK_COPIES", "0");
     }
@@ -651,21 +644,19 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     child
         .env("LARP_ALIAS_SHARE", "1")
         .env("LARP_KEEP_SRV_LAYOUT", "1")
-        .env("LARP_HEAP_DIRECT", "0")
+        .env("LARP_HEAP_DIRECT", "1")
         .env("LARP_JOIN_WAKE", "1")
         .env("LARP_WAIT_SPIN_US", "50")
         .env("LARP_EVEN_PACING", "1")
         .env("LARP_KEEP_DRAWN_PIPELINES", "1")
-        .env("LARP_DSTORAGE_YIELD_MS", "4")
-        .env("VICE_RDNA2_GLASS_SKIP", "1")
-        .env("VICE_AMD_SHADOW_OPT", "1");
+        .env("LARP_DSTORAGE_YIELD_MS", "4");
 
     let is_series_s = launch.console.eq_ignore_ascii_case("series-s");
     if launch.kept_mips_mb.is_none() {
-        child.env("LARP_KEPT_MIPS_MB", if is_series_s { "128" } else { "1024" });
+        child.env("LARP_KEPT_MIPS_MB", if is_series_s { "256" } else { "512" });
     }
-    child.env("LARP_DSTORAGE_STAGING_MB", if is_series_s { "128" } else { "256" });
-    child.env("LARP_RT_POSITIONS_MB", if is_series_s { "128" } else { "384" });
+    child.env("LARP_DSTORAGE_STAGING_MB", if is_series_s { "192" } else { "256" });
+    child.env("LARP_RT_POSITIONS_MB", "256");
 
     let effective_card_budget = launch.card_budget;
 
