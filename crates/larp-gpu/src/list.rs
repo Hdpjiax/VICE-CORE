@@ -234,6 +234,34 @@ pub(crate) fn host_lists_of<'a>(this: This) -> Vec<&'a crate::host::HostList> {
     list.earlier.iter().map(|p| &p.host).chain(list.host.as_ref()).collect()
 }
 
+static FRAME_SUBMITTING: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// RAII guard marking that a graphics submission / list recording critical section
+/// is actively running, so background DirectStorage decompression workers can yield
+/// (`LARP_DSTORAGE_YIELD_MS`) on 6C/8C CPUs instead of preempting the frame.
+pub(crate) struct SubmittingGuard;
+
+impl SubmittingGuard {
+    #[inline]
+    pub(crate) fn enter() -> Self {
+        FRAME_SUBMITTING.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        Self
+    }
+}
+
+impl Drop for SubmittingGuard {
+    #[inline]
+    fn drop(&mut self) {
+        FRAME_SUBMITTING.fetch_sub(1, std::sync::atomic::Ordering::Release);
+    }
+}
+
+/// True while a frame submission / list translation is actively executing on a title thread.
+#[inline]
+pub fn translators_awaited() -> bool {
+    FRAME_SUBMITTING.load(std::sync::atomic::Ordering::Acquire) != 0
+}
+
 /// Runs `f` on the host list and draw state of the title's list `this`, if it is one of
 /// ours (its function table is ours) and has a host list: for work of the layer's that a
 /// hooked call of the title records in the middle of the list (`crate::rt`).

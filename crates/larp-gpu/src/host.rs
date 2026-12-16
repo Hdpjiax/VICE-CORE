@@ -11036,6 +11036,7 @@ impl Host {
     /// Runs closed lists and waits for them, and with [`late`] for
     /// everything sent to the card before them, which is settled first.
     pub(crate) fn execute(&self, runs: &[&HostList]) {
+        let _submitting = crate::list::SubmittingGuard::enter();
         let _ = self.submit(runs, false, false, crate::queues::GRAPHICS, [0; 2]);
     }
 
@@ -13577,35 +13578,13 @@ impl HostList {
         }
         let at = *used;
         *used += room;
-        // Read as a constant buffer (a root view) and through a raw view (a
-        // table's constants): every read state a shader's buffer takes.
-        let constants = D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
-            | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
-            | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         // SAFETY: an open list; both buffers are live and the ranges inside
-        // them (checked above).
+        // them (checked above). Scoped enhanced buffer barriers (skuza-oss/vodka 17b0a51)
+        // establish proper SYNC_COPY visibility without legacy UAV/transition stalls.
         unsafe {
-            // Scoped UAV barrier strictly on `&shadow.buffer` (instead of global UAV(null)
-            // which stalls the entire RDNA 2 GPU & L2 cache on every snapshot copy; Fase 2 v1.6.4).
-            let uav_shadow = D3D12_RESOURCE_BARRIER {
-                Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
-                Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
-                Anonymous: D3D12_RESOURCE_BARRIER_0 {
-                    UAV: std::mem::ManuallyDrop::new(D3D12_RESOURCE_UAV_BARRIER {
-                        pResource: std::mem::transmute_copy(&shadow.buffer),
-                    }),
-                },
-            };
-            if *readable {
-                self.list.ResourceBarrier(&[
-                    transition(buffer, constants, D3D12_RESOURCE_STATE_COPY_DEST),
-                    uav_shadow,
-                ]);
-            } else {
-                self.list.ResourceBarrier(&[uav_shadow]);
-            }
+            crate::barriers::card_copy_before(self, Some(&shadow.buffer), buffer, *readable);
             self.list.CopyBufferRegion(buffer, at, &shadow.buffer, offset, len);
-            self.list.ResourceBarrier(&[transition(buffer, D3D12_RESOURCE_STATE_COPY_DEST, constants)]);
+            crate::barriers::card_copy_after(self, Some(&shadow.buffer), buffer);
             *readable = true;
             self.card_reads.lock().unwrap_or_else(|e| e.into_inner()).push((
                 std::ptr::from_ref(shadow) as usize,

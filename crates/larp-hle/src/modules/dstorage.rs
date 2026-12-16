@@ -738,6 +738,43 @@ fn work(scheduler: &'static Scheduler) {
             scheduler.work.notify_all();
         }
         scheduler.finished.notify_all();
+        // The read is finished and published; before the next one the worker
+        // yields CPU cores to active frame submission (`LARP_DSTORAGE_YIELD_MS`).
+        if yield_cap_ms() != 0 && larp_gpu::list::translators_awaited() {
+            drop(lanes);
+            yield_to_translators();
+            lanes = scheduler.lock();
+        }
+    }
+}
+
+/// `LARP_DSTORAGE_YIELD_MS=N` (unset or 0: off; 20 at most): after each read,
+/// a decompression worker yields (in 0.25 ms steps, at most N ms) while a
+/// title thread is actively submitting GPU command lists, preventing streaming
+/// decompression from preempting frame pacing on 6C/12T CPUs (vodka-rdna 62b88d0 /
+/// VIctory Bogdy V2.4).
+fn yield_cap_ms() -> u64 {
+    static CAP: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *CAP.get_or_init(|| {
+        let ms = yield_ms_for(std::env::var("LARP_DSTORAGE_YIELD_MS").ok().as_deref());
+        if ms != 0 {
+            tracing::info!(
+                ms,
+                "dstorage: workers yield to frame submission while busy (LARP_DSTORAGE_YIELD_MS)"
+            );
+        }
+        ms
+    })
+}
+
+fn yield_ms_for(asked: Option<&str>) -> u64 {
+    asked.and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0).min(20)
+}
+
+fn yield_to_translators() {
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(yield_cap_ms());
+    while larp_gpu::list::translators_awaited() && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_micros(250));
     }
 }
 
@@ -2301,5 +2338,13 @@ mod queue_tests {
         );
         larp_gpu::mips::release(handle);
         release(q);
+    }
+
+    #[test]
+    fn yield_switch_is_off_by_default_and_capped() {
+        assert_eq!(yield_ms_for(None), 0);
+        assert_eq!(yield_ms_for(Some("no")), 0);
+        assert_eq!(yield_ms_for(Some(" 4 ")), 4);
+        assert_eq!(yield_ms_for(Some("500")), 20);
     }
 }

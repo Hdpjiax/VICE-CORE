@@ -656,6 +656,7 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         .env("LARP_WAIT_SPIN_US", "50")
         .env("LARP_EVEN_PACING", "1")
         .env("LARP_KEEP_DRAWN_PIPELINES", "1")
+        .env("LARP_DSTORAGE_YIELD_MS", "4")
         .env("VICE_RDNA2_GLASS_SKIP", "1")
         .env("VICE_AMD_SHADOW_OPT", "1");
 
