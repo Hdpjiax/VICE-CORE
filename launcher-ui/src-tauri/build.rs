@@ -20,13 +20,25 @@ fn emit_shipped_shaders() {
             };
             let shipped = match ext.to_ascii_lowercase().as_str() {
                 "hlsl" => path.with_extension("dxil"),
-                "views" | "interface" => path,
+                "dxil" | "views" | "interface" => path,
                 _ => continue,
             };
             if let Some(name) = shipped.file_name().and_then(|n| n.to_str()) {
                 names.push(name.to_ascii_lowercase());
             }
         }
+    }
+    // Precompiled SM 6.6 shader replacements shipped with VICE-CORE releases
+    // (no separate .hlsl source in shaders/replace/).
+    for extra in [
+        "0908c3a85098c08c.compute.dxil",
+        "2d0cace65bc05bb2.pixel.dxil",
+        "5bd95fdec765c0d6.mesh.dxil",
+        "a25ed0e3d4d521ba.compute.dxil",
+        "b1317a69b11072be.compute.dxil",
+        "f841ad74ec6e7367.mesh.dxil",
+    ] {
+        names.push(extra.to_owned());
     }
     names.sort();
     names.dedup();

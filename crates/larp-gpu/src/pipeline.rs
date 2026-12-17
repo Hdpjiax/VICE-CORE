@@ -62,16 +62,18 @@ pub(crate) struct Shader {
     pub(crate) hash: String,
     /// Part of the title's GPU culling / depth-pyramid chain (`crate::cullfirst`).
     pub(crate) cull: bool,
-    container: Arc<[u8]>,
-    translated: OnceLock<Option<Translated>>,
+    pub(crate) container: Arc<[u8]>,
+    /// Bitmask of FP16 render targets to clamp at 65504 (`pipeline::fp16_exports`).
+    pub(crate) fp16: u8,
+    pub(crate) translated: OnceLock<Option<Translated>>,
     /// A pixel program's quad mask variant ([`Shader::quad_translated`]).
-    quad: OnceLock<Option<Translated>>,
+    pub(crate) quad: OnceLock<Option<Translated>>,
     /// The original translation, retained once if a replacement's PSO is
     /// refused (`host::HostPipeline::new`'s fallback).
-    unreplaced: OnceLock<Option<Translated>>,
+    pub(crate) unreplaced: OnceLock<Option<Translated>>,
     /// The original quad mask translation, when that variant needs the
     /// same fallback.
-    unreplaced_quad: OnceLock<Option<Translated>>,
+    pub(crate) unreplaced_quad: OnceLock<Option<Translated>>,
 }
 
 impl std::fmt::Debug for Shader {
@@ -119,6 +121,7 @@ fn shader_hashed(stage: &'static str, bytes: &[u8], full: blake3::Hash) -> Arc<S
                 hash: full.to_hex()[..16].to_owned(),
                 cull: crate::cullfirst::on() && crate::cullfirst::of_container(stage, bytes),
                 container: Arc::from(bytes),
+                fp16: 0,
                 translated: OnceLock::new(),
                 quad: OnceLock::new(),
                 unreplaced: OnceLock::new(),
@@ -156,7 +159,11 @@ impl Shader {
             &self.translated,
             || {
                 let zone = larp_tracy::zone!("shader translation", "{} {}", self.stage, self.hash);
-                let mut done = translate(&self.container, false);
+                let mut done = if self.fp16 != 0 {
+                    translate_fp16(&self.container, self.fp16)
+                } else {
+                    translate(&self.container, false)
+                };
                 drop(zone);
                 // A program that does not translate, with a replacement whose interface is made
                 // from the console layout (`shader_replace::without_translation`).
@@ -477,6 +484,7 @@ pub(crate) fn quad_mask_stage(first: &Shader, unreplaced: bool) -> Option<Arc<Sh
         hash: format!("{}-quad-mask", first.hash),
         cull: false,
         container: Arc::from([]),
+        fp16: 0,
         translated,
         quad: OnceLock::new(),
         unreplaced: OnceLock::new(),
@@ -495,6 +503,20 @@ fn untranslated(container: &[u8], hash: &str, stage: &str) -> Option<Translated>
     let native = programs.iter().find(|p| matches!(p.stage, HwStage::Vs | HwStage::Ps | HwStage::Ms | HwStage::Cs))?;
     let host = crate::shader_replace::without_translation(hash, stage, native)?;
     Some(native_half(host, programs))
+}
+
+fn translate_fp16(container: &[u8], fp16: u8) -> Result<Translated, String> {
+    use larp_shader::{Container, FourCC};
+    crate::descriptor::host::probe_view_limit();
+    let c = Container::parse(container).map_err(|e| e.to_string())?;
+    let programs = match c.part(FourCC::DXIL) {
+        Some(part) => larp_shader::native_programs(part.data).map_err(|e| e.to_string())?,
+        None => Vec::new(),
+    };
+    let host = larp_shader::emit::with_fp16_exports(fp16, || {
+        larp_shader::emit::translate(container).map_err(|e| e.to_string())
+    })?;
+    Ok(native_half(host, programs))
 }
 
 /// The translation of `container`, or with `quad_masked` its quad mask variant
@@ -1060,7 +1082,9 @@ static FUNCTIONS: Table<24> = {
     Table(f)
 };
 
+mod amd_roots;
 mod blobs;
+mod fp16_exports;
 pub(crate) use blobs::{WindowsIdentity, set_windows_identity};
 mod created;
 pub(crate) mod host;

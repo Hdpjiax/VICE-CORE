@@ -129,7 +129,7 @@ pub use interphigh::{
 };
 pub use lower::{
     bvh_fences_enabled, coherent_views_enabled, heap_first_lane_enabled, host_float_bits, host_uses_wave32, set_host_amd,
-    set_host_max_wave, set_host_nvidia, set_host_rdna2,
+    set_host_max_wave, set_host_nvidia, set_host_rdna2, with_fp16_exports,
 };
 pub use rect::rect_list_gs;
 pub use shader::{

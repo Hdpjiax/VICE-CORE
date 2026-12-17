@@ -374,6 +374,63 @@ fn give(kind: usize, heap: usize, at: u64, len: u64) {
     COUNT[1].fetch_add(1, Ordering::Relaxed);
 }
 
+/// Maximum total bytes of empty D3D12 heaps queued for background release
+/// before falling back to synchronous drop (prevents VRAM bloat under pressure).
+const RELEASE_WAITING_MOST: u64 = 128 << 20;
+
+static RELEASE_WAITING: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn release_thread_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var_os("LARP_HEAP_RELEASE_THREAD").is_none_or(|v| v != "0");
+        tracing::info!(
+            on,
+            waiting_most_mb = RELEASE_WAITING_MOST >> 20,
+            "placed buffer heaps: empty heaps released {} (LARP_HEAP_RELEASE_THREAD=0 for sync drop)",
+            if on { "off-thread (background worker)" } else { "synchronously on caller thread" }
+        );
+        on
+    })
+}
+
+fn release_heap_async(h: Heap) {
+    // Under Critical VRAM pressure (>=95%), drop immediately so empty heaps
+    // never delay VRAM reclamation and trigger WDDM paging.
+    if !release_thread_enabled() || matches!(crate::pressure::level(), crate::pressure::Level::Critical) {
+        drop(h);
+        return;
+    }
+    let reserved = RELEASE_WAITING
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            n.checked_add(HEAP).filter(|&sum| sum <= RELEASE_WAITING_MOST)
+        })
+        .is_ok();
+    if !reserved {
+        drop(h);
+        return;
+    }
+    static TX: std::sync::OnceLock<std::sync::mpsc::SyncSender<Heap>> = std::sync::OnceLock::new();
+    let tx = TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Heap>(16);
+        let _ = std::thread::Builder::new()
+            .name("larp-heap-release".into())
+            .spawn(move || {
+                while let Ok(heap) = rx.recv() {
+                    drop(heap);
+                    RELEASE_WAITING.fetch_sub(HEAP, Ordering::AcqRel);
+                }
+            });
+        tx
+    });
+    if let Err(std::sync::mpsc::TrySendError::Full(heap) | std::sync::mpsc::TrySendError::Disconnected(heap)) =
+        tx.try_send(h)
+    {
+        drop(heap);
+        RELEASE_WAITING.fetch_sub(HEAP, Ordering::AcqRel);
+    }
+}
+
 /// A piece free again: joined with the free pieces beside it. A heap it
 /// leaves empty is released unless it is its kind's spare (module comment,
 /// "Heaps go back").
@@ -390,12 +447,13 @@ fn put_back(kind: usize, heap: usize, at: u64, len: u64) {
             None
         }
     };
-    // Dropped outside the lock: the host's release of the heap.
+    // Dropped outside the lock (off-thread via `larp-heap-release` to avoid
+    // WDDM `D3DKMTDestroyAllocation` stalls on the render thread).
     if let Some(h) = released {
         let place = if kind == Kind::Card as usize { crate::hostmem::Place::Card } else { crate::hostmem::Place::Pc };
         crate::hostmem::heap_of_pieces_gone(place, HEAP);
         COUNT[3].fetch_add(1, Ordering::Relaxed);
-        drop(h);
+        release_heap_async(h);
     }
 }
 

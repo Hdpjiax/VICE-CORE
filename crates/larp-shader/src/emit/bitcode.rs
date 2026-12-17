@@ -8,6 +8,8 @@
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
+pub(crate) mod amd;
+pub(crate) mod lds_cas;
 pub mod opt;
 mod pairs;
 

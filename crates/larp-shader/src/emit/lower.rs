@@ -4781,6 +4781,25 @@ pub(crate) fn set_test_host_float_bits(bits: Option<u32>) -> Option<u32> {
     TEST_HOST_FLOAT_BITS.replace(bits)
 }
 
+thread_local! {
+    /// Bitmask of `SV_Target` slots (0..8) targeting 16-bit float render targets
+    /// (`with_fp16_exports`); finite exports past `65504.0` are clamped so they
+    /// never overflow into `+Inf` (which causes electric blue/purple night halos).
+    static FP16_EXPORTS: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+/// Translates a pixel shader with FP16 render-target export clamping on slots in `mask`.
+pub fn with_fp16_exports<R>(mask: u8, f: impl FnOnce() -> R) -> R {
+    struct Restore(u8);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            FP16_EXPORTS.set(self.0);
+        }
+    }
+    let _restore = Restore(FP16_EXPORTS.replace(mask));
+    f()
+}
+
 pub(crate) fn resolve_host_float_bits(raw_bits: u32, is_nvidia: bool) -> u32 {
     if is_nvidia { raw_bits & 0b111 } else { 0 }
 }
@@ -7904,6 +7923,25 @@ impl<'a> Lower<'a> {
     /// the compare and select DXIL specifies gives either zero.
     fn max_min(&mut self, max: bool, a: V, b: V) -> V {
         let c = self.cur;
+        // Exact 2-instruction `max(x, +0.0)` fast path (ported from Kelvaroq `min_max::max_zero`):
+        // `fcmp ogt x, +0.0` + `select` is bit-exact for +0.0, -0.0, negatives, positives, and
+        // NaN (returns +0.0, matching RDNA 2 `v_max_f32`), replacing 10 instructions on every
+        // PBR / shadow / specular `max(NdotL, 0.0)` across the frame.
+        if max && !self.fast_fp() && host_float_bits() & 1 == 0 {
+            let is_pos_zero = |v: V| self.s.m.float_k(v).is_some_and(|k| k.to_bits() == 0);
+            let other = if is_pos_zero(a) {
+                Some(b)
+            } else if is_pos_zero(b) {
+                Some(a)
+            } else {
+                None
+            };
+            if let Some(x) = other {
+                let zero = self.s.m.f32(0);
+                let above = self.s.m.cmp(c, pred::OGT, x, zero);
+                return self.s.m.select(c, above, x, zero);
+            }
+        }
         let r = self.binary(if max { 35 } else { 36 }, a, b);
         if self.fast_fp() {
             return r;
@@ -12218,6 +12256,9 @@ impl<'a> Lower<'a> {
             return Ok(());
         }
         if matches!(kind, Some(u) if u.kind == ResourceType::Srv) {
+            if super::by_hash::current_lowering().bounded_scalar_reads && !matches!(addr, V::Const(_)) {
+                self.note_slot(src);
+            }
             let h = self.handle(site, src, false, (11, 0))?;
             // The bytes the host's raw view begins early by (`view_shift`).
             let shift = self.view_shift(src)?;
@@ -13229,11 +13270,8 @@ impl<'a> Lower<'a> {
         } else {
             props.0
         };
-        let props0 = if self.s.coherent_views && props0 & 0x1000 != 0 {
-            props0 | 0x4000
-        } else {
-            props0
-        };
+        // Selective UAV coherence (`bitcode::amd::coherent_uavs`) stamps bit 14
+        // in `Shader::finish()` only on compute shaders where `shares_uavs()` is true.
         self.s.annotate(block, h, props0, props.1)
     }
 
@@ -18590,6 +18628,8 @@ impl<'a> Lower<'a> {
             }
             let el = &mut elements(self, primitive)[id];
             el.usage |= 1 << col;
+            let el_kind = el.kind;
+            let el_row = el.row;
             let (suffix, x) = match el.comp {
                 9 if half.is_some() => (".f32", self.as_float(x)),
                 9 => {
@@ -18600,6 +18640,23 @@ impl<'a> Lower<'a> {
                     (".f32", f)
                 }
                 _ => (".i32", x),
+            };
+            let fp16 = FP16_EXPORTS.get();
+            let x = if fp16 != 0
+                && suffix == ".f32"
+                && half.is_none()
+                && !mesh
+                && el_kind == 16
+                && el_row.is_some_and(|n| n < 8 && (fp16 >> n) & 1 != 0)
+            {
+                // Clamp finite values past FP16 max (65504.0) so R16G16B16A16_FLOAT /
+                // R11G11B10_FLOAT targets never turn bright specular/water pixels into +Inf.
+                let hi = self.s.m.f32(0x477f_e000); // +65504.0
+                let lo = self.s.m.f32(0xc77f_e000); // -65504.0
+                let t = self.binary(36, x, hi); // FMin(x, +65504)
+                self.binary(35, t, lo) // FMax(t, -65504)
+            } else {
+                x
             };
             let mut args = vec![
                 self.s.m.i32(id as u32),

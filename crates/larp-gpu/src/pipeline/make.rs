@@ -3426,6 +3426,7 @@ mod tests {
             hash: name.to_owned(),
             cull: false,
             container: Default::default(),
+            fp16: 0,
             translated: OnceLock::new(),
             quad: OnceLock::new(),
             unreplaced: OnceLock::new(),

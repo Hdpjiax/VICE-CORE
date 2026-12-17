@@ -733,8 +733,9 @@ impl Shader {
         // (iceboerg00/larp-amd `5d7f95f`).
         let index = if first_lane
             && self.pixel
+            && !sampler
             && !nonuniform
-            && !matches!(index, V::Const(_))
+            && self.m.vector_slot(index)
             && !super::lower::in_lane_pairs()
         {
             self.flags |= flags::WAVE_OPS;
@@ -787,7 +788,9 @@ impl Shader {
             props.0
         };
         // (bit 14: globally coherent)
-        let props0 = if self.coherent_views && props0 & 0x1000 != 0 { props0 | 0x4000 } else { props0 };
+        // Selective UAV coherence (`bitcode::amd::coherent_uavs`) stamps bit 14
+        // in `finish()` only on compute shaders where `shares_uavs()` is true.
+        let props0 = props0;
         self.annotate(block, h, props0, props.1)
     }
 
@@ -871,6 +874,13 @@ impl Shader {
                 }
             }
         }
+        if self.threads.is_some() {
+            super::bitcode::lds_cas::run(&mut self.m);
+        }
+        let coherent_uav = self.coherent_views
+            && self.threads.is_some()
+            && self.mesh.is_none()
+            && self.m.coherent_uavs();
         let mut resources = None;
         let mut bindings = Vec::new();
         let i32c = |s: &mut Self, v: u32| {
@@ -985,6 +995,12 @@ impl Shader {
                 let u = self.m.undef(p);
                 let no = self.m.bool(false);
                 let no = self.m.md_value(no);
+                let coh = if coherent_uav {
+                    let yes = self.m.bool(true);
+                    self.m.md_value(yes)
+                } else {
+                    no
+                };
                 let mut list = Vec::new();
                 for (n, (slot, _)) in self.root_uavs.clone().into_iter().enumerate() {
                     // Id, variable, name, space, lower bound, range size,
@@ -998,7 +1014,7 @@ impl Shader {
                         Some(i32c(&mut self, u32::from(slot))),
                         Some(i32c(&mut self, 1)),
                         Some(i32c(&mut self, 11)),
-                        Some(no),
+                        Some(coh),
                         Some(no),
                         Some(no),
                         None,

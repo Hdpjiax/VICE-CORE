@@ -118,6 +118,7 @@ enum Command {
     },
     /// Run every shader found (containers, SGD5 files) through the
     /// translator and report what it cannot handle yet.
+    #[command(alias = "prepare-shaders")]
     Translate {
         paths: Vec<PathBuf>,
         /// Check emitted DXIL with dxil.dll's validator (`LARP_DXIL`,
@@ -127,6 +128,9 @@ enum Command {
         /// Also create a host D3D12 pipeline for each emitted shader.
         #[arg(long)]
         pipelines: bool,
+        /// Optional preparation mode passed by ViceCore (`fast`, `balanced`, `full`).
+        #[arg(long, value_name = "MODE")]
+        prepare_mode: Option<String>,
         /// Print one line per program and outcome.
         #[arg(long)]
         list: bool,
@@ -273,6 +277,7 @@ fn main() -> Result<()> {
             paths,
             validate,
             pipelines,
+            prepare_mode,
             list,
             jobs,
         } => {
@@ -281,7 +286,11 @@ fn main() -> Result<()> {
             if let Some(n) = view_limit_from_env(std::env::var("LARP_VIEW_LIMIT").ok().as_deref()) {
                 larp_hle::translate_as_host(n);
             }
-            translate::run(paths, validate, pipelines, list, jobs.map(std::num::NonZeroUsize::get))
+            let build_pipelines = pipelines
+                || prepare_mode
+                    .as_deref()
+                    .is_some_and(|m| m.eq_ignore_ascii_case("full") || m.eq_ignore_ascii_case("balanced"));
+            translate::run(paths, validate, build_pipelines, list, jobs.map(std::num::NonZeroUsize::get))
         }
         Command::Run {
             exe,

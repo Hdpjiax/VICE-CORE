@@ -463,6 +463,11 @@ fn end() {
     // Compiled host pipelines kept for the next run.
     larp_gpu::pipeline::save_pipeline_cache();
     larp_core::logging::shutdown();
+    // During LLVM PGO profiling (`LARP_PGO_FLUSH=1`), exit via CRT `exit(0)` so
+    // LLVM's `atexit` handler flushes `.profraw` counters to disk before exit.
+    if std::env::var_os("LARP_PGO_FLUSH").is_some_and(|v| v == "1") {
+        std::process::exit(0);
+    }
     // SAFETY: ends this process, as the console ends a suspended title.
     unsafe { TerminateProcess(GetCurrentProcess(), 0) };
 }

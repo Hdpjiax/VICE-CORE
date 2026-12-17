@@ -3440,12 +3440,12 @@ function setLaunchOptionValue(key: keyof LaunchOptions, value: string | boolean 
   if (key === 'console') {
     const isS = value === 'series-s'
     config.launch.resolution = isS ? '1920x1080' : '2560x1440'
-    config.launch.cardBudget = null
-    config.launch.keptMipsMb = isS ? 256 : 512
+    config.launch.cardBudget = isS ? 6144 : 8704
+    config.launch.keptMipsMb = 256
     config.launch.streamBudget = null
     saveTitleSetting('upscaler', 'fsr')
     saveTitleSetting('fsr_version', 'auto')
-    saveTitleSetting('upscaler_mode', 'quality')
+    saveTitleSetting('upscaler_mode', 'balanced')
     saveTitleSetting('dynamic_resolution', 'off')
     saveTitleSetting('frame_rate', '30')
     saveTitleSetting('frame_generator', 'xess')

@@ -555,7 +555,7 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         .env("LARP_FORCE_STEREO", "1")
         .env("LARP_FSR_FG_PROXY", "1")
         .env("LARP_FG_HUDLESS", "0")
-        .env("LARP_HEAP_FIRST_LANE", "0")
+        .env("LARP_HEAP_FIRST_LANE", "1")
         .env("LARP_KEEP_WORLD_LOAD", "1")
         .env("LARP_PIPELINE_WAIT_MS", "8")
         .env("LARP_PRELOAD_THREADS", "8")

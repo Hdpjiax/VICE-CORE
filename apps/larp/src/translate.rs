@@ -203,6 +203,9 @@ pub fn run(
         jobs.unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get()));
     let seen = Mutex::new(HashSet::new());
     let total = Mutex::new(Tally::default());
+    // Collect candidate files first so ViceCore's "Prepare Shaders" UI can display
+    // an accurate live `PROGRESS <done>/<total>` bar while translating.
+    let mut files: Vec<PathBuf> = Vec::new();
     for root in &paths {
         for entry in walkdir::WalkDir::new(root)
             .into_iter()
@@ -211,38 +214,51 @@ pub fn run(
             if !entry.file_type().is_file() || entry.metadata().map_or(0, |m| m.len()) > MAX_FILE {
                 continue;
             }
-            let Ok(data) = std::fs::read(entry.path()) else {
-                continue;
-            };
-            let jobs = sources(&data);
-            let next = AtomicUsize::new(0);
-            let named = AtomicUsize::new(0);
-            std::thread::scope(|s| {
-                for _ in 0..threads.min(jobs.len()) {
-                    s.spawn(|| {
-                        if larp_tracy::ON {
-                            let n = named.fetch_add(1, Ordering::Relaxed);
-                            larp_tracy::thread_name(&format!("larp-translate-{n}"));
+            files.push(entry.into_path());
+        }
+    }
+    let total_files = files.len();
+    for (file_idx, path) in files.iter().enumerate() {
+        let Ok(data) = std::fs::read(path) else {
+            continue;
+        };
+        let jobs = sources(&data);
+        let next = AtomicUsize::new(0);
+        let named = AtomicUsize::new(0);
+        let file_done = AtomicUsize::new(0);
+        let file_jobs = jobs.len();
+        std::thread::scope(|s| {
+            for _ in 0..threads.min(file_jobs) {
+                s.spawn(|| {
+                    if larp_tracy::ON {
+                        let n = named.fetch_add(1, Ordering::Relaxed);
+                        larp_tracy::thread_name(&format!("larp-translate-{n}"));
+                    }
+                    let mut t = Tally {
+                        list,
+                        ..Tally::default()
+                    };
+                    let mut checks = Checks {
+                        validator: validate
+                            .then(|| Validator::load(dll.as_deref()).ok())
+                            .flatten(),
+                        host: pipelines
+                            .then(|| Host::new().ok().map(|h| (h, host::stub_ps())))
+                            .flatten(),
+                    };
+                    while let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        translate(job, path, &seen, &mut t, &mut checks);
+                        let d = file_done.fetch_add(1, Ordering::Relaxed) + 1;
+                        if file_jobs >= 64 && (d % 64 == 0 || d == file_jobs) {
+                            println!("PROGRESS {d}/{file_jobs} translating");
                         }
-                        let mut t = Tally {
-                            list,
-                            ..Tally::default()
-                        };
-                        let mut checks = Checks {
-                            validator: validate
-                                .then(|| Validator::load(dll.as_deref()).ok())
-                                .flatten(),
-                            host: pipelines
-                                .then(|| Host::new().ok().map(|h| (h, host::stub_ps())))
-                                .flatten(),
-                        };
-                        while let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
-                            translate(job, entry.path(), &seen, &mut t, &mut checks);
-                        }
-                        lock(&total).merge(t);
-                    });
-                }
-            });
+                    }
+                    lock(&total).merge(t);
+                });
+            }
+        });
+        if total_files > 0 && (file_jobs < 64) && ((file_idx + 1) % 16 == 0 || file_idx + 1 == total_files) {
+            println!("PROGRESS {}/{total_files} scanning", file_idx + 1);
         }
     }
     let t = total.into_inner().unwrap_or_else(|e| e.into_inner());

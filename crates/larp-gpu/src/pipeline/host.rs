@@ -908,6 +908,15 @@ impl HostPipeline {
             },
         };
         // Each stage, and whether it runs its program's quad mask variant.
+        let fp16_ps = if compute.is_none()
+            && !quad
+            && fallbacks.is_none()
+            && let Some(g) = g
+        {
+            find("pixel").and_then(|ps| super::fp16_exports::variant(ps, super::fp16_exports::targets(g)))
+        } else {
+            None
+        };
         let stages = if let Some(cs) = compute {
             vec![(cs, D3D12_SHADER_VISIBILITY_ALL, false)]
         } else {
@@ -920,7 +929,11 @@ impl HostPipeline {
                 }
             };
             let mut stages = vec![first];
-            stages.extend(find("pixel").map(|ps| (ps, D3D12_SHADER_VISIBILITY_PIXEL, quad)));
+            if let Some(ref fp) = fp16_ps {
+                stages.push((fp, D3D12_SHADER_VISIBILITY_PIXEL, false));
+            } else {
+                stages.extend(find("pixel").map(|ps| (ps, D3D12_SHADER_VISIBILITY_PIXEL, quad)));
+            }
             stages.extend(quad_stage.as_ref().map(|ps| (ps, D3D12_SHADER_VISIBILITY_PIXEL, false)));
             stages
         };
@@ -1085,7 +1098,13 @@ impl HostPipeline {
         // Where the driver keeps the static samplers: a part of the blobs'
         // names beside the root signature, asked before it is made.
         let places = super::samplers::places(&host.device, &sampled);
-        let (root, mut root_blob) = match root_signature(&host.device, &params, &samplers, compute.is_some()) {
+        let extra_flags = if host.is_amd() && super::amd_roots::enabled() {
+            super::amd_roots::prepare(&mut params, &mut bound, compute.is_some(), mesh.is_some(), g)
+        } else {
+            D3D12_ROOT_SIGNATURE_FLAG_NONE
+        };
+        let (root, mut root_blob) =
+            match root_signature(&host.device, &params, &samplers, compute.is_some(), extra_flags) {
             Ok(root) => root,
             Err(e) => {
                 tracing::warn!(error = %e, ?shaders, "host root signature: refused");
@@ -1660,6 +1679,7 @@ fn root_signature(
     params: &[D3D12_ROOT_PARAMETER1],
     samplers: &[D3D12_STATIC_SAMPLER_DESC],
     compute: bool,
+    extra_flags: D3D12_ROOT_SIGNATURE_FLAGS,
 ) -> windows::core::Result<(ID3D12RootSignature, Vec<u8>)> {
     let input = if compute {
         D3D12_ROOT_SIGNATURE_FLAG_NONE
@@ -1675,6 +1695,7 @@ fn root_signature(
                 NumStaticSamplers: samplers.len() as u32,
                 pStaticSamplers: samplers.as_ptr(),
                 Flags: input
+                    | extra_flags
                     | D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED
                     | D3D12_ROOT_SIGNATURE_FLAG_SAMPLER_HEAP_DIRECTLY_INDEXED,
             },
