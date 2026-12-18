@@ -57,11 +57,15 @@ an explicit decision, recorded here, not a side effect of a merge.
 - **Culling limits** tuned for small cards (`object_detail_distance`,
   `small_cull_threshold`).
 - **Aggressive AMD/Windows shader defaults**: `LARP_LOOP_EXIT`,
-  `LARP_JOIN_EDGES`, `LARP_HEAP_FIRST_LANE`, and `LARP_NO_LIVE_QUADS`
-  are on by default on native Windows here, where upstream leaves them
-  opt-in. Upstream's switch system is ported (phase 8) and each of
-  these defaults was decided explicitly there, not inherited; a future
-  sync must not flip them by accident.
+  `LARP_JOIN_EDGES`, and `LARP_NO_LIVE_QUADS` are on by default on native
+  Windows here, where upstream leaves them opt-in. Note: the ViceCore
+  launcher explicitly sets `LARP_HEAP_FIRST_LANE=0` on AMD RDNA 2 because
+  A/B testing confirmed `LARP_HEAP_FIRST_LANE=1` triggers `0x887A0006` GPU
+  page faults when clothing shops and barbershops rebuild MetaPed meshes/hair
+  (`LARP_ALIAS_SHARE=1`, `LARP_KEEP_SRV_LAYOUT=1`, and `LARP_HEAP_DIRECT=1`
+  were verified crash-free and remain enabled). Upstream's switch system is
+  ported (phase 8) and each of these defaults was decided explicitly there,
+  not inherited; a future sync must not flip them by accident.
 
 ## Product surface
 

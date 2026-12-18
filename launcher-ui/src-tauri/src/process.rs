@@ -645,12 +645,12 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         child.env("LARP_DSTORAGE_CACHE_GB", cap.to_string());
     }
 
-    // VICE-CORE: Disable aggressive heap/alias/layout flags that trigger 0x887A0006 GPU page
-    // faults on AMD RDNA 2 when clothing shops/barbershops rebuild MetaPed meshes & textures.
+    // VICE-CORE: Keep ALIAS_SHARE=1 (VRAM savings), KEEP_SRV_LAYOUT=1 (RDNA 2 DCC/HTILE),
+    // and HEAP_DIRECT=1; keep LARP_HEAP_FIRST_LANE=0 above to prevent AMD shop GPU page faults.
     child
-        .env("LARP_ALIAS_SHARE", "0")
-        .env("LARP_KEEP_SRV_LAYOUT", "0")
-        .env("LARP_HEAP_DIRECT", "0")
+        .env("LARP_ALIAS_SHARE", "1")
+        .env("LARP_KEEP_SRV_LAYOUT", "1")
+        .env("LARP_HEAP_DIRECT", "1")
         .env("LARP_JOIN_WAKE", "1")
         .env("LARP_WAIT_SPIN_US", "50")
         .env("LARP_EVEN_PACING", "1")
