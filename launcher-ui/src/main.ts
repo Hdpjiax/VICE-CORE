@@ -5325,7 +5325,7 @@ function mountShell(): void {
                 <div class="vice-hero-left">
                   <div class="vice-hero-eyebrow">
                     <span class="vice-hero-dot"></span>
-                    <span>VICE-CORE ENGINE &middot; v2.1.0</span>
+                    <span>VICE-CORE ENGINE &middot; v2.1.1</span>
                   </div>
                   <div class="vice-hero-title-row">
                     <span class="vice-hero-brand">VICE CORE</span>

@@ -199,3 +199,5 @@ Hardware de referencia: **AMD Ryzen 5 8500G (6C/12T: 2 Zen 4 + 4 Zen 4c) + AMD R
 - `LARP_DYNRES=1` → congelación de 2,577 ms cada 15 s al recrear contexto FSR.
 - `LARP_RT=0` (`ready() -> None`) → GTA VI no tiene GI raster de respaldo; deja sombras negras o agua arcoíris.
 - `LARP_HEAP_FIRST_LANE=1` en AMD RDNA 2 → provoca *GPU page fault* (`0x887A0006`) instantáneo al cambiar prendas en tiendas de ropa o color de cabello en peluquerías; mantener siempre **`LARP_HEAP_FIRST_LANE=0`** en `ViceCore.exe` (conservando `LARP_ALIAS_SHARE=1`, `LARP_KEEP_SRV_LAYOUT=1` y `LARP_HEAP_DIRECT=1`).
+- `LARP_VRS=2x1` en AMD RDNA 2 → genera barras verticales tipo reja en vidrios/quemacocos de coches por el *dithering* de transparencias y apenas ahorra ~1 ms; mantener `host_vrs = off`.
+- `LARP_SHADER_OPT=1151 / 1791` (`FAST_FP`) → los flags `fast` de LLVM anulan el clamp FP16 en bordes de agua/muelles (partículas moradas `+Inf`) y producen chispas especulares en la pintura de coches; mantener el default `127`.
