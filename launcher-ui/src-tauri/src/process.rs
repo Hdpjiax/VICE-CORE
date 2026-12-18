@@ -559,7 +559,9 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         .env("LARP_FORCE_STEREO", "1")
         .env("LARP_FSR_FG_PROXY", "1")
         .env("LARP_FG_HUDLESS", "0")
-        .env("LARP_HEAP_FIRST_LANE", "1")
+        // Keep LARP_HEAP_FIRST_LANE=0: scalarizing bindless heap indices with WaveReadLaneFirst
+        // causes 0x887A0006 GPU page faults on AMD RDNA 2 in clothing shops and barbershops.
+        .env("LARP_HEAP_FIRST_LANE", "0")
         .env("LARP_KEEP_WORLD_LOAD", "1")
         .env("LARP_PIPELINE_WAIT_MS", "8")
         .env("LARP_PRELOAD_THREADS", "8")
@@ -643,12 +645,12 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         child.env("LARP_DSTORAGE_CACHE_GB", cap.to_string());
     }
 
-    // VICE-CORE: Keep alias pool sharing and RDNA 2 flags; let cardmem decide copy packing
-    // automatically so 10-12 GB cards don't pay CPU mutex overhead on every 64 KiB copy.
+    // VICE-CORE: Disable aggressive heap/alias/layout flags that trigger 0x887A0006 GPU page
+    // faults on AMD RDNA 2 when clothing shops/barbershops rebuild MetaPed meshes & textures.
     child
-        .env("LARP_ALIAS_SHARE", "1")
-        .env("LARP_KEEP_SRV_LAYOUT", "1")
-        .env("LARP_HEAP_DIRECT", "1")
+        .env("LARP_ALIAS_SHARE", "0")
+        .env("LARP_KEEP_SRV_LAYOUT", "0")
+        .env("LARP_HEAP_DIRECT", "0")
         .env("LARP_JOIN_WAKE", "1")
         .env("LARP_WAIT_SPIN_US", "50")
         .env("LARP_EVEN_PACING", "1")
