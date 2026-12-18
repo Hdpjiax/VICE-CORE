@@ -463,6 +463,10 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         child.env("LARP_MNK_BINDINGS", bindings);
     }
     child.env("LARP_OVERLAY_THEME", overlay_theme_env(&config.theme));
+    child.env(
+        "LARP_INDIRECT_GUARD",
+        if config.launch.indirect_guard == "off" { "0" } else { "1" },
+    );
 
     let launch = &config.launch;
     let saved_settings = crate::settings::load(&paths.data_dir).unwrap_or_default();

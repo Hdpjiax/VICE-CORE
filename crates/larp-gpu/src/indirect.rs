@@ -353,6 +353,24 @@ unsafe impl Send for Clamp {}
 // SAFETY: as above.
 unsafe impl Sync for Clamp {}
 
+/// Whether the indirect argument guard/split compute shader is active.
+/// Set `LARP_INDIRECT_GUARD=0` (or `off`/`false`) for the Kelvaroq AMD Radeon
+/// FPS boost: skips the extra compute dispatch + global barrier before indirect
+/// execution at the cost of no safety clamping on bad indirect arguments.
+pub(crate) fn guard_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        let on = std::env::var("LARP_INDIRECT_GUARD")
+            .ok()
+            .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false"))
+            .unwrap_or(true);
+        if !on {
+            tracing::info!("indirect guard disabled (LARP_INDIRECT_GUARD=0: AMD FPS Boost)");
+        }
+        on
+    })
+}
+
 fn clamp() -> Option<&'static Clamp> {
     static CLAMP: std::sync::OnceLock<Option<Clamp>> = std::sync::OnceLock::new();
     CLAMP

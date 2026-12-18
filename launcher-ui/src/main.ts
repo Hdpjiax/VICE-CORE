@@ -1635,6 +1635,14 @@ function renderQuickGraphicsInner(): string {
             { value: 'on', label: 'RT On' },
           ]),
       )}
+      ${row(
+        'AMD FPS Boost (Indirect Guard)',
+        'Off (LARP_INDIRECT_GUARD=0) sube FPS en AMD Radeon quitando la barrera extra. Si crashea, vuelve a Seguro.',
+        renderSegmentedHtml('option', 'indirectGuard', config.launch.indirectGuard || 'on', [
+          { value: 'on', label: 'Seguro (On)' },
+          { value: 'off', label: 'AMD FPS Boost (Off)' },
+        ]),
+      )}
     </div>
     ${renderVramControlHtml()}
     ${renderF10DrawerHtml()}
