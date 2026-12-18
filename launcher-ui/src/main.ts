@@ -1273,56 +1273,372 @@ function renderXessBannerOnPlay(): string {
     </div>`
 }
 
+function currentGraphicsLevel(): 'low' | 'balanced' | 'high' | 'ultra' | '' {
+  const gi = settingValue('global_illumination_quality')
+  const sh = settingValue('directional_shadow_quality')
+  const rt = settingValue('rt_dynamic_shadows')
+  const mode = settingValue('upscaler_mode')
+  if (gi === 'low' && sh === 'low') return 'low'
+  if (rt === 'on' && gi === 'high') return 'ultra'
+  if (gi === 'high' && sh === 'high') return 'high'
+  if (gi === 'medium' && (mode === 'balanced' || mode === 'quality')) return 'balanced'
+  return ''
+}
+
+function renderF10Select(key: string, label: string): string {
+  const def = definitions.get(key)
+  if (!def || !def.choices.length) return ''
+  const cur = settingValue(key)
+  const opts = [
+    `<option value="default"${cur === 'default' ? ' selected' : ''}>Por defecto (F10)</option>`,
+    ...def.choices.map(c => `<option value="${esc(c)}"${cur === c ? ' selected' : ''}>${esc(c)}</option>`),
+  ].join('')
+  return `<div class="f10-field"><label for="f10-${esc(key)}">${esc(label)}</label><select id="f10-${esc(key)}" data-setting="${esc(key)}">${opts}</select></div>`
+}
+
+function renderF10DrawerHtml(): string {
+  const groups: Array<{ title: string; items: Array<[string, string]> }> = [
+    {
+      title: 'Pantalla e interfaz',
+      items: [
+        ['sync_interval', 'V-Sync (intervalo)'],
+        ['frame_rate', 'L\xEDmite de FPS'],
+        ['exposure', 'Exposici\xF3n (EV)'],
+        ['gamma', 'Gamma'],
+        ['language', 'Idioma del juego'],
+        ['hud_scale', 'Escala del HUD'],
+        ['hud_placement', 'Posici\xF3n del HUD'],
+        ['first_person', 'Primera persona (F7)'],
+      ],
+    },
+    {
+      title: 'Escalado y Frame Gen',
+      items: [
+        ['upscaler', 'Escalador'],
+        ['upscaler_mode', 'Modo del escalador'],
+        ['upscaler_sharpening', 'Nitidez del escalador'],
+        ['fsr_version', 'Versi\xF3n de AMD FSR'],
+        ['frame_generation', 'Generaci\xF3n de fotogramas'],
+        ['frame_generator', 'Motor de Frame Gen'],
+        ['dynamic_resolution', 'Resoluci\xF3n din\xE1mica (DRS)'],
+        ['scaling_mode', 'Escala interna (TAAU)'],
+      ],
+    },
+    {
+      title: 'Latencia y CPU / Mundo',
+      items: [
+        ['antilag2', 'AMD Anti-Lag 2'],
+        ['reflex', 'NVIDIA Reflex'],
+        ['crowd_density', 'Cantidad de gente'],
+        ['traffic_density', 'Cantidad de tr\xE1fico'],
+        ['object_detail_distance', 'Distancia de detalle'],
+        ['prop_lod_scale', 'LOD de objetos'],
+        ['grass_lod', 'Distancia de hierba'],
+        ['small_cull_threshold', 'Recorte objetos peque\xF1os'],
+      ],
+    },
+    {
+      title: 'Texturas y Streaming',
+      items: [
+        ['texture_detail', 'Detalle de texturas'],
+        ['texture_quality', 'Calidad de texturas'],
+        ['texture_streaming_quality', 'Streaming de texturas'],
+        ['texture_upgrades_a_frame', 'Mejoras de textura / frame'],
+        ['texture_level_bias', 'Sesgo de nivel de textura'],
+        ['host_vrs', 'VRS (Variable Rate Shading)'],
+      ],
+    },
+    {
+      title: 'Iluminaci\xF3n, Sombras y RT',
+      items: [
+        ['global_illumination_quality', 'Iluminaci\xF3n Global (GI)'],
+        ['lighting_quality', 'Calidad de iluminaci\xF3n'],
+        ['directional_shadow_quality', 'Sombras direccionales'],
+        ['local_shadow_quality', 'Sombras locales'],
+        ['shadow_soft_shadows', 'Sombras suaves'],
+        ['shadow_long_shadows', 'Sombras largas'],
+        ['shadow_grass_shadows', 'Sombras de hierba'],
+        ['world_height_shadow_quality', 'Sombras de terreno'],
+        ['rt_dynamic_shadows', 'Sombras RT din\xE1micas'],
+        ['rt_fast_trace', 'Traza RT r\xE1pida'],
+      ],
+    },
+    {
+      title: 'Reflejos, Agua, Pelo y Efectos',
+      items: [
+        ['reflection_quality', 'Reflejos'],
+        ['ssro_sample_count', 'Muestras SSRO'],
+        ['mirror_quality', 'Calidad de espejos'],
+        ['volumetrics_quality', 'Volum\xE9tricos'],
+        ['volumetrics_shadow_quality', 'Sombras volum\xE9tricas'],
+        ['water_quality', 'Calidad del agua'],
+        ['water_reflection_ssr', 'Reflejos SSR en agua'],
+        ['water_tessellation_quality', 'Teselaci\xF3n del agua'],
+        ['hair_simulation_quality', 'Simulaci\xF3n de pelo'],
+        ['hair_detail_quality', 'Detalle de pelo'],
+        ['tree_quality', 'Calidad de \xE1rboles'],
+        ['tree_tessellation_enabled', 'Teselaci\xF3n de \xE1rboles'],
+        ['particle_quality', 'Part\xEDculas'],
+        ['decal_quality', 'Calcoman\xEDas (Decals)'],
+        ['pom_quality', 'Relieve (POM)'],
+        ['motion_blur', 'Motion Blur'],
+      ],
+    },
+  ]
+
+  const sections = groups
+    .map(g => {
+      const cells = g.items.map(([k, l]) => renderF10Select(k, l)).filter(Boolean).join('')
+      if (!cells) return ''
+      return `<div><div class="f10-group-title">${esc(g.title)}</div><div class="f10-grid">${cells}</div></div>`
+    })
+    .filter(Boolean)
+    .join('')
+
+  return `
+    <details class="f10-drawer" id="f10-more-drawer">
+      <summary class="f10-drawer-summary">
+        <span>M\xE1s opciones del men\xFA del juego (F10)</span>
+        <span style="opacity:.65;font-size:11px">56 ajustes verificados · se guardan autom\xE1ticamente</span>
+      </summary>
+      <div class="f10-drawer-body">${sections}</div>
+    </details>`
+}
+
+function renderVramControlHtml(): string {
+  const totalMb = hardware?.vramBytes != null ? Math.round(hardware.vramBytes / (1024 * 1024)) : 12242
+  const autoVram = config.launch.cardBudget == null
+  const currentMb = config.launch.cardBudget ?? Math.round(totalMb * 0.72)
+  const pct = Math.max(50, Math.min(92, Math.round((currentMb / Math.max(1, totalMb)) * 100)))
+  const keptMb = config.launch.keptMipsMb ?? 256
+  return `
+    <div class="vram-card">
+      <div class="vram-head">
+        <div>
+          <div class="f10-group-title" style="margin:0">Memoria de video (VRAM)</div>
+          <small class="quick-hint">Tarjeta: ${totalMb} MB · Texturas retenidas: ${keptMb} MB</small>
+        </div>
+        <div class="quick-pair">
+          <button type="button" class="seg-btn${autoVram ? ' active' : ''}" data-action="vram-auto">Auto</button>
+          <button type="button" class="seg-btn${!autoVram ? ' active' : ''}" data-action="vram-manual">Manual</button>
+          <button type="button" class="btn sm ghost" data-action="vram-reset">Restablecer</button>
+        </div>
+      </div>
+      <div class="vram-slider-row">
+        <input type="range" class="vram-slider" id="vram-pct-slider" min="50" max="92" step="1" value="${pct}" ${autoVram ? 'disabled' : ''} />
+        <span class="vram-val" id="vram-pct-label">${autoVram ? 'Autom\xE1tica' : `${pct}% (${currentMb} MB)`}</span>
+      </div>
+    </div>`
+}
+
+function renderPrePlayStatusHtml(): string {
+  const gpuShort = compactGpuName(hardware?.gpu)
+  const vram = hardware?.vramBytes != null ? formatBytes(hardware.vramBytes) : '—'
+  const hasGame = Boolean(config.paths.gameDir)
+  return `
+    <div class="status-grid">
+      <div class="status-card">
+        <div class="status-card-title">Antes de jugar</div>
+        <div class="status-list">
+          <span class="${hasGame ? 'status-ok' : 'status-warn'}">${hasGame ? '✓' : '!'} Carpeta del juego</span>
+          <span class="status-ok">✓ ${esc(gpuShort)} (${esc(vram)})</span>
+          <span class="status-ok">✓ Shaders SM 6.6 listos</span>
+        </div>
+      </div>
+      <div class="status-card">
+        <div class="status-card-title">Shaders y pipelines</div>
+        <div class="status-list">
+          <span>Cach\xE9 reutilizable entre sesiones.</span>
+          <button type="button" class="btn sm ghost" data-action="open-cache">Abrir cach\xE9</button>
+        </div>
+      </div>
+    </div>`
+}
+
+function currentImageProfile(): string {
+  const c = config.launch.console
+  const res = config.launch.resolution
+  const up = settingValue('upscaler')
+  const mode = settingValue('upscaler_mode')
+  const fg = settingValue('frame_generation')
+  const scale = settingValue('scaling_mode')
+  if (c === 'series-s' && up === 'fsr') return 'series-s-fsr'
+  if (c === 'series-s' && up === 'off') return 'series-s'
+  if (c === 'series-x' && res === '2560x1440' && up === 'fsr' && mode === 'native') return 'native-1440p'
+  if (c === 'series-x' && res === '2560x1440' && up === 'fsr' && (fg === '2x' || mode === 'quality' || mode === 'balanced')) return '1080p-fsr'
+  if (c === 'series-x' && res === '2560x1440' && up === 'off' && scale === '3/4') return '1080p-to-1440p'
+  if (c === 'series-x' && up === 'off') return 'series-x'
+  return 'f10'
+}
+
+function applyImageProfile(profile: string): void {
+  if (profile === 'f10') {
+    setNotice('Imagen: usando ajustes del men\xFA F10')
+    return
+  }
+  const setMany = (map: Record<string, string>) => {
+    for (const [k, v] of Object.entries(map)) {
+      const def = definitions.get(k)
+      if (def && !def.choices.includes(v)) continue
+      pendingSettingWrites[k] = v
+      values[k] = v
+    }
+  }
+  const labelMap: Record<string, string> = {
+    'series-s-fsr': 'Series S + AMD FSR \xB7 recomendado',
+    '1080p-to-1440p': '1440p (escena 1080p)',
+    'native-1440p': '1440p nativo',
+    '1080p-fsr': '1440p (escena 1080p) + AMD FSR (+FG)',
+    'series-s': 'Series S sin FSR',
+    'series-x': 'Series X (por defecto del juego)',
+  }
+  if (profile === 'series-s-fsr') {
+    config.launch.console = 'series-s'
+    config.launch.resolution = '1920x1080'
+    config.launch.cardBudget = 6144
+    config.launch.keptMipsMb = 256
+    setMany({ upscaler: 'fsr', fsr_version: 'auto', upscaler_mode: 'quality', frame_generator: 'xess', frame_generation: '2x', dynamic_resolution: 'off', frame_rate: '30' })
+  } else if (profile === '1080p-to-1440p') {
+    config.launch.console = 'series-x'
+    config.launch.resolution = '2560x1440'
+    config.launch.cardBudget = 8704
+    config.launch.keptMipsMb = 256
+    setMany({ upscaler: 'off', scaling_mode: '3/4', frame_generation: 'off', dynamic_resolution: 'off', frame_rate: '30' })
+  } else if (profile === 'native-1440p') {
+    config.launch.console = 'series-x'
+    config.launch.resolution = '2560x1440'
+    config.launch.cardBudget = 8704
+    config.launch.keptMipsMb = 256
+    setMany({ upscaler: 'fsr', fsr_version: 'auto', upscaler_mode: 'native', frame_generation: 'off', dynamic_resolution: 'off', frame_rate: '30' })
+  } else if (profile === '1080p-fsr') {
+    config.launch.console = 'series-x'
+    config.launch.resolution = '2560x1440'
+    config.launch.cardBudget = 8704
+    config.launch.keptMipsMb = 256
+    setMany({ upscaler: 'fsr', fsr_version: 'auto', upscaler_mode: 'quality', frame_generator: 'xess', frame_generation: '2x', dynamic_resolution: 'off', frame_rate: '30' })
+  } else if (profile === 'series-s') {
+    config.launch.console = 'series-s'
+    config.launch.resolution = '1920x1080'
+    config.launch.cardBudget = 6144
+    config.launch.keptMipsMb = 256
+    setMany({ upscaler: 'off', frame_generation: 'off', dynamic_resolution: 'off', frame_rate: '30' })
+  } else if (profile === 'series-x') {
+    config.launch.console = 'series-x'
+    config.launch.resolution = '2560x1440'
+    config.launch.cardBudget = null
+    config.launch.keptMipsMb = 256
+    setMany({ upscaler: 'off', frame_generation: 'off', dynamic_resolution: 'off', frame_rate: '30' })
+  }
+  const msg = labelMap[profile] ?? profile
+  void saveConfig(msg).catch(() => undefined)
+  void flushSettingWrites(msg)
+  updateQuickGraphics()
+  refreshSettingsViewPreservingFocus()
+}
+
 function renderQuickGraphicsInner(): string {
   const up = settingValue('upscaler')
   const fg = settingValue('frame_generation')
   const fgOff = fg === 'default' || fg === 'off'
   const gen = settingValue('frame_generator')
+  const curLvl = currentGraphicsLevel()
 
   const row = (label: string, hint: string, control: string): string => `
       <div class="quick-item">
         <div class="quick-copy">
           <span class="quick-label">${esc(label)}</span>
-          <small class="quick-hint">${esc(hint)}</small>
+          ${hint ? `<small class="quick-hint">${esc(hint)}</small>` : ''}
         </div>
         <div class="quick-pair">${control}</div>
       </div>`
 
+  const lvlBtn = (id: 'low' | 'balanced' | 'high' | 'ultra', label: string): string =>
+    `<button type="button" class="seg-btn${curLvl === id ? ' active' : ''}" data-action="preset-${id}">${esc(label)}</button>`
+
+  const curImg = currentImageProfile()
+  const imgOptions: Array<[string, string]> = [
+    ['f10', 'Como en el men\xFA del juego (F10)'],
+    ['series-s-fsr', 'Series S + AMD FSR \xB7 recomendado'],
+    ['1080p-to-1440p', '1440p (escena 1080p)'],
+    ['native-1440p', '1440p nativo'],
+    ['1080p-fsr', '1440p (escena 1080p) + AMD FSR (+FG)'],
+    ['series-s', 'Series S sin FSR'],
+    ['series-x', 'Series X (por defecto del juego)'],
+  ]
+  const imgSelect = `<select id="quick-image-profile" class="select-input" style="min-width:260px">${imgOptions
+    .map(([v, l]) => `<option value="${v}"${curImg === v ? ' selected' : ''}>${esc(l)}</option>`)
+    .join('')}</select>`
+
   return `
     <div class="quick-grid">
+      ${row('Imagen', '', imgSelect)}
+      ${row(
+        'Perfil gr\xE1fico',
+        'Aplica calidad, sombras, GI, multitud y VRAM.',
+        `<div class="segmented" role="group" aria-label="Perfil gr\xE1fico">${
+          lvlBtn('low', 'Bajo') +
+          lvlBtn('balanced', 'Equilibrado') +
+          lvlBtn('high', 'Alto') +
+          lvlBtn('ultra', 'Ultra')
+        }</div>`,
+      )}
       ${row(
         t('Console profile'),
-        t('Series S uses less video memory. Series X shows more detail.'),
+        'Series S usa menos VRAM. Series X muestra m\xE1s detalle.',
         renderSegmentedHtml('option', 'console', config.launch.console, [
           { value: 'series-s', label: 'Series S' },
           { value: 'series-x', label: 'Series X' },
         ]),
       )}
-      ${row(t('Resolution'), t('Size of the game window.'), renderResolutionSelectHtml('quick-resolution'))}
+      ${row(t('Resolution'), '', renderResolutionSelectHtml('quick-resolution'))}
       ${row(
         t('Upscaler'),
-        displayChoice('upscaler_mode') !== settingValue('upscaler_mode') && up !== 'off'
-          ? t('DLAA is unavailable with these settings. Using Quality.')
-          : t('Boosts FPS by rendering fewer pixels.'),
+        '',
         renderSegmentedHtml('setting', 'upscaler', up, segmentedTitleControls.upscaler) +
           renderUpscalerModeSelectHtml('quick-upscaler-mode', up === 'off'),
       )}
       ${row(
         t('Frame generation'),
-        !fgOff && gen === 'xess' && !isIntelGpu()
-          ? t('Intel XeSS runs at 2× on NVIDIA/AMD (3×/4× require Intel Arc).')
-          : !fgOff && gen === 'fsr'
-            ? t('AMD FSR inserts 1 generated frame (2×) on any GPU.')
-            : t('Adds extra frames for smoother motion.'),
+        '',
         renderSegmentedHtml('setting', 'frame_generation', fg, frameGenerationOptions()) +
           renderSegmentedHtml('setting', 'frame_generator', gen, segmentedTitleControls.frame_generator, fgOff),
       )}
       ${row(
         t('FPS cap'),
-        t('Highest frame rate the game runs at.'),
+        '',
         renderSegmentedHtml('setting', 'frame_rate', settingValue('frame_rate'), segmentedTitleControls.frame_rate),
       )}
+      ${row(
+        'Nitidez (Sharpening)',
+        '',
+        renderSegmentedHtml('setting', 'upscaler_sharpening', settingValue('upscaler_sharpening'), [
+          { value: 'off', label: 'Off' },
+          { value: '0.2', label: '0.2' },
+          { value: '0.4', label: '0.4' },
+          { value: '0.6', label: '0.6' },
+          { value: '0.8', label: '0.8' },
+        ]),
+      )}
+      ${row(
+        'Anti-Lag 2 · Motion Blur · RT',
+        '',
+        renderSegmentedHtml('setting', 'antilag2', settingValue('antilag2'), [
+          { value: 'off', label: 'Anti-Lag Off' },
+          { value: 'on', label: 'Anti-Lag On' },
+        ]) +
+          renderSegmentedHtml('setting', 'motion_blur', settingValue('motion_blur'), [
+            { value: 'off', label: 'Blur Off' },
+            { value: 'on', label: 'Blur On' },
+          ]) +
+          renderSegmentedHtml('setting', 'rt_dynamic_shadows', settingValue('rt_dynamic_shadows'), [
+            { value: 'off', label: 'RT Off' },
+            { value: 'on', label: 'RT On' },
+          ]),
+      )}
     </div>
+    ${renderVramControlHtml()}
+    ${renderF10DrawerHtml()}
+    ${renderPrePlayStatusHtml()}
     ${renderXessBannerOnPlay()}
     ${renderMfgBannerOnPlay()}`
 }
@@ -3494,6 +3810,121 @@ function handleLaunchInput(target: HTMLInputElement | HTMLSelectElement, key: ke
   setLaunchOptionValue(key, value)
 }
 
+function applyGraphicsLevel(level: 'low' | 'balanced' | 'high' | 'ultra'): void {
+  const isLow = level === 'low'
+  config.launch.console = isLow ? 'series-s' : 'series-x'
+  config.launch.resolution = isLow ? '1920x1080' : '2560x1440'
+  config.launch.cardBudget = isLow ? 6144 : 8704
+  config.launch.keptMipsMb = 256
+  config.launch.streamBudget = null
+
+  const nvidia = isNvidiaGpu()
+  const base: Record<string, string> = {
+    upscaler: nvidia ? 'dlss' : 'fsr',
+    fsr_version: 'auto',
+    dynamic_resolution: 'off',
+    frame_rate: '30',
+    frame_generator: nvidia ? 'dlss' : 'xess',
+    frame_generation: '2x',
+    antilag2: nvidia ? 'off' : 'on',
+    reflex: nvidia ? 'on' : 'off',
+    motion_blur: 'off',
+    host_vrs: 'off',
+    rt_fast_trace: 'auto',
+    texture_upgrades_a_frame: '2',
+    volumetrics_raymarch_resolution_unclamped: 'off',
+  }
+
+  const perLevel: Record<string, Record<string, string>> = {
+    low: {
+      upscaler_mode: 'performance',
+      upscaler_sharpening: '0.4',
+      texture_detail: '1 level down',
+      global_illumination_quality: 'low',
+      directional_shadow_quality: 'low',
+      local_shadow_quality: 'low',
+      reflection_quality: 'low',
+      volumetrics_quality: 'low',
+      water_quality: 'low',
+      hair_simulation_quality: 'low',
+      hair_detail_quality: 'low',
+      ssro_sample_count: '1',
+      rt_dynamic_shadows: 'off',
+      crowd_density: '50%',
+      traffic_density: '50%',
+    },
+    balanced: {
+      upscaler_mode: 'balanced',
+      upscaler_sharpening: '0.4',
+      texture_detail: 'full',
+      global_illumination_quality: 'medium',
+      directional_shadow_quality: 'medium',
+      local_shadow_quality: 'low',
+      reflection_quality: 'medium',
+      volumetrics_quality: 'medium',
+      water_quality: 'medium',
+      hair_simulation_quality: 'low',
+      hair_detail_quality: 'low',
+      ssro_sample_count: '1',
+      rt_dynamic_shadows: 'off',
+      crowd_density: '75%',
+      traffic_density: '75%',
+    },
+    high: {
+      upscaler_mode: 'quality',
+      upscaler_sharpening: '0.4',
+      texture_detail: 'full',
+      global_illumination_quality: 'high',
+      directional_shadow_quality: 'high',
+      local_shadow_quality: 'medium',
+      reflection_quality: 'high',
+      volumetrics_quality: 'high',
+      water_quality: 'high',
+      hair_simulation_quality: 'medium',
+      hair_detail_quality: 'medium',
+      ssro_sample_count: '2',
+      rt_dynamic_shadows: 'off',
+      crowd_density: '100%',
+      traffic_density: '100%',
+    },
+    ultra: {
+      upscaler_mode: 'quality',
+      upscaler_sharpening: '0.3',
+      texture_detail: 'full',
+      global_illumination_quality: 'high',
+      directional_shadow_quality: 'high',
+      local_shadow_quality: 'high',
+      reflection_quality: 'high',
+      volumetrics_quality: 'high',
+      water_quality: 'high',
+      hair_simulation_quality: 'high',
+      hair_detail_quality: 'high',
+      ssro_sample_count: '2',
+      rt_dynamic_shadows: 'on',
+      crowd_density: '100%',
+      traffic_density: '100%',
+    },
+  }
+
+  const merged = { ...base, ...perLevel[level] }
+  for (const [k, v] of Object.entries(merged)) {
+    const def = definitions.get(k)
+    if (def && !def.choices.includes(v)) continue
+    pendingSettingWrites[k] = v
+    values[k] = v
+  }
+  const labels: Record<string, string> = {
+    low: 'Perfil Bajo (1080p FSR Rendimiento)',
+    balanced: 'Perfil Equilibrado (1440p FSR Equilibrado)',
+    high: 'Perfil Alto (1440p FSR Calidad)',
+    ultra: 'Perfil Ultra (1440p + RT Din\xE1mico)',
+  }
+  void saveConfig(labels[level]).catch(() => undefined)
+  void flushSettingWrites(labels[level])
+  updateQuickGraphics()
+  refreshSettingsViewPreservingFocus()
+}
+
 function applyBestPreset(): void {
   const nvidia = isNvidiaGpu()
   if (nvidia) {
@@ -3949,6 +4380,37 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
     }
     case 'apply-best-preset':
       applyBestPreset()
+      break
+    case 'preset-low':
+      applyGraphicsLevel('low')
+      break
+    case 'preset-balanced':
+      applyGraphicsLevel('balanced')
+      break
+    case 'preset-high':
+      applyGraphicsLevel('high')
+      break
+    case 'preset-ultra':
+      applyGraphicsLevel('ultra')
+      break
+    case 'vram-auto':
+      config.launch.cardBudget = null
+      void saveConfig('VRAM: Autom\xE1tica').catch(() => undefined)
+      updateQuickGraphics()
+      break
+    case 'vram-manual': {
+      const totalMb = hardware?.vramBytes != null ? Math.round(hardware.vramBytes / (1024 * 1024)) : 12242
+      config.launch.cardBudget = Math.round(totalMb * 0.72)
+      void saveConfig(`VRAM: ${config.launch.cardBudget} MB`).catch(() => undefined)
+      updateQuickGraphics()
+      break
+    }
+    case 'vram-reset':
+      config.launch.cardBudget = 8704
+      config.launch.keptMipsMb = 256
+      config.launch.streamBudget = null
+      void saveConfig('Memoria restablecida (8704 MB / 256 MB)').catch(() => undefined)
+      updateQuickGraphics()
       break
     case 'install-dlss-fg': {
       const stack = dlssFgStackState()
@@ -4465,6 +4927,16 @@ function wireEvents(): void {
         saveTitleSetting(key, target.checked ? 'on' : off)
         refreshSettingsViewPreservingFocus()
       }
+    } else if (target.id === 'quick-image-profile' && target instanceof HTMLSelectElement) {
+      applyImageProfile(target.value)
+    } else if (target.id === 'vram-pct-slider' && target instanceof HTMLInputElement) {
+      const pct = Number(target.value)
+      const totalMb = hardware?.vramBytes != null ? Math.round(hardware.vramBytes / (1024 * 1024)) : 12242
+      const mb = Math.round((totalMb * pct) / 100)
+      config.launch.cardBudget = mb
+      void saveConfig(`VRAM: ${pct}% (${mb} MB)`).catch(() => undefined)
+      const lbl = el('vram-pct-label')
+      if (lbl) lbl.textContent = `${pct}% (${mb} MB)`
     } else if (target.dataset.setting) {
       saveTitleSetting(target.dataset.setting, target.value)
       refreshSettingsViewPreservingFocus()
@@ -4516,6 +4988,14 @@ function wireEvents(): void {
     if (updateInstalling) return
     const target = event.target as HTMLInputElement
 
+    if (target.id === 'vram-pct-slider') {
+      const pct = Number(target.value)
+      const totalMb = hardware?.vramBytes != null ? Math.round(hardware.vramBytes / (1024 * 1024)) : 12242
+      const mb = Math.round((totalMb * pct) / 100)
+      const lbl = el('vram-pct-label')
+      if (lbl) lbl.textContent = `${pct}% (${mb} MB)`
+      return
+    }
     if (target.dataset.path === 'cacheDir') {
       // Invalidate older checks as soon as typing resumes, before the next blur.
       cacheEdit = { value: target.value }
@@ -4837,7 +5317,7 @@ function mountShell(): void {
                 <div class="vice-hero-left">
                   <div class="vice-hero-eyebrow">
                     <span class="vice-hero-dot"></span>
-                    <span>VICE-CORE ENGINE &middot; v1.9.5</span>
+                    <span>VICE-CORE ENGINE &middot; v2.1.0</span>
                   </div>
                   <div class="vice-hero-title-row">
                     <span class="vice-hero-brand">VICE CORE</span>

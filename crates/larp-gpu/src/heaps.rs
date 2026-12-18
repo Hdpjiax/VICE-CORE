@@ -58,9 +58,20 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
 use windows::core::{GUID, HRESULT, IUnknown, Interface};
 
 /// A heap's size, and the largest buffer cut from one (larger ones are
-/// committed, as before).
+/// committed, as before). On small-VRAM cards (< 10 GiB), use 32 MiB heaps
+/// for `Kind::Card` so heaps empty and return VRAM twice as fast (VODKA #3521 / LarpCity #5691).
 const HEAP: u64 = 64 << 20;
+const SMALL_CARD_HEAP: u64 = 32 << 20;
+const SMALL_CARD_BUDGET: u64 = 10 << 30;
 const MOST: u64 = 32 << 20;
+
+fn heap_size_for(kind: Kind) -> u64 {
+    if kind == Kind::Card && crate::cardmem::figures().is_some_and(|f| f.budget < SMALL_CARD_BUDGET) {
+        SMALL_CARD_HEAP
+    } else {
+        HEAP
+    }
+}
 
 /// The piece a buffer of `size` bytes takes (whole 64 KiB steps); `None`
 /// where it is larger than [`MOST`] (the caller commits it).
@@ -95,12 +106,13 @@ impl Kind {
 
 struct Heap<T = ID3D12Heap> {
     heap: T,
+    size: u64,
     free: Free,
 }
 
 impl<T> Heap<T> {
     fn empty(&self) -> bool {
-        self.free.empty(HEAP)
+        self.free.empty(self.size)
     }
 }
 
@@ -299,8 +311,9 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
         HeapRequest::Existing(heap, number, at) => return Some((heap, number, at)),
         HeapRequest::Grow(attempt) => attempt,
     };
+    let heap_size = heap_size_for(kind).max(len);
     let desc = D3D12_HEAP_DESC {
-        SizeInBytes: HEAP,
+        SizeInBytes: heap_size,
         Properties: match kind {
             Kind::Card => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
             Kind::Upload => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_UPLOAD, ..Default::default() },
@@ -336,8 +349,8 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
         }
         return None;
     };
-    crate::made::at("heap of placed buffers", HEAP);
-    crate::hostmem::heap_of_pieces(kind.place(), HEAP);
+    crate::made::at("heap of placed buffers", heap_size);
+    crate::hostmem::heap_of_pieces(kind.place(), heap_size);
     crate::residency::set_heap(
         device,
         &heap,
@@ -346,7 +359,8 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
     crate::host::name(&heap, || "a heap of placed buffers".into());
     let made = Heap {
         heap: heap.clone(),
-        free: Free::first_taken(HEAP, len),
+        size: heap_size,
+        free: Free::first_taken(heap_size, len),
     };
     let mut pools = pools();
     let pool = &mut pools[kind as usize];
@@ -401,9 +415,10 @@ fn release_heap_async(h: Heap) {
         drop(h);
         return;
     }
+    let h_size = h.size;
     let reserved = RELEASE_WAITING
         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-            n.checked_add(HEAP).filter(|&sum| sum <= RELEASE_WAITING_MOST)
+            n.checked_add(h_size).filter(|&sum| sum <= RELEASE_WAITING_MOST)
         })
         .is_ok();
     if !reserved {
@@ -417,8 +432,9 @@ fn release_heap_async(h: Heap) {
             .name("larp-heap-release".into())
             .spawn(move || {
                 while let Ok(heap) = rx.recv() {
+                    let sz = heap.size;
                     drop(heap);
-                    RELEASE_WAITING.fetch_sub(HEAP, Ordering::AcqRel);
+                    RELEASE_WAITING.fetch_sub(sz, Ordering::AcqRel);
                 }
             });
         tx
@@ -426,8 +442,9 @@ fn release_heap_async(h: Heap) {
     if let Err(std::sync::mpsc::TrySendError::Full(heap) | std::sync::mpsc::TrySendError::Disconnected(heap)) =
         tx.try_send(h)
     {
+        let sz = heap.size;
         drop(heap);
-        RELEASE_WAITING.fetch_sub(HEAP, Ordering::AcqRel);
+        RELEASE_WAITING.fetch_sub(sz, Ordering::AcqRel);
     }
 }
 
@@ -451,7 +468,7 @@ fn put_back(kind: usize, heap: usize, at: u64, len: u64) {
     // WDDM `D3DKMTDestroyAllocation` stalls on the render thread).
     if let Some(h) = released {
         let place = if kind == Kind::Card as usize { crate::hostmem::Place::Card } else { crate::hostmem::Place::Pc };
-        crate::hostmem::heap_of_pieces_gone(place, HEAP);
+        crate::hostmem::heap_of_pieces_gone(place, h.size);
         COUNT[3].fetch_add(1, Ordering::Relaxed);
         release_heap_async(h);
     }
@@ -728,7 +745,7 @@ mod tests {
     fn a_freed_range_bypasses_growth_during_cooldown_and_retry() {
         let start = Instant::now();
         let mut pool = Pool {
-            heaps: vec![Some(Heap { heap: 17u8, free: Free::first_taken(HEAP, HEAP) })],
+            heaps: vec![Some(Heap { heap: 17u8, size: HEAP, free: Free::first_taken(HEAP, HEAP) })],
             creation: HeapCreation::Ready(0),
         };
         let growth = |pool: &mut Pool<u8>, now| match pool.request(STEP, || now) {
